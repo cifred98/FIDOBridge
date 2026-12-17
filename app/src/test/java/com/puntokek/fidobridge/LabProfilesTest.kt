@@ -149,6 +149,38 @@ class LabProfilesTest {
     }
 
     @Test
+    fun compareReportsAddedChangedAndRemovedOverridesInPriorityOrder() {
+        val current = LabProfile("Current").withValue("CUSTOM:z", "remove me")
+            .withValue("OPTIONS:uv", "true").withValue("FLAGS:UP", "true")
+            .withValue("OPTIONS:rk", "false").withValue("CUSTOM:same", "same")
+        val compared = LabProfile("Compared").withValue("CUSTOM:a", "add me")
+            .withValue("OPTIONS:rk", "true").withValue("OPTIONS:uv", "true")
+            .withValue("CUSTOM:same", "same").withValue("OPTIONS:ep", "omitted")
+
+        val diff = current.compareWith(compared)
+        assertEquals(listOf("OPTIONS:rk", "FLAGS:UP", "CUSTOM:a", "CUSTOM:z", "OPTIONS:ep"), diff.map { it.field.id })
+        assertEquals(listOf(LabOverrideKind.CHANGED, LabOverrideKind.REMOVED, LabOverrideKind.ADDED,
+            LabOverrideKind.REMOVED, LabOverrideKind.ADDED), diff.map { it.kind })
+        assertEquals("false", diff.first().current)
+        assertEquals("true", diff.first().compared)
+        assertNull(diff.last().current)
+        // Literal "omitted" is an explicit test override, not absent.
+        assertEquals("omitted", diff.last().compared)
+        assertEquals("true", current.changes["FLAGS:UP"])
+        assertFalse("FLAGS:UP" in compared.changes)
+    }
+
+    @Test
+    fun comparisonIgnoresProfileNamesAndMapInsertionOrderAndInvertsDirection() {
+        val first = LabProfile("One").withValue("CUSTOM:a", "1").withValue("CUSTOM:b", "2")
+        val equal = LabProfile("Two").withValue("CUSTOM:b", "2").withValue("CUSTOM:a", "1")
+        assertTrue(first.compareWith(equal).isEmpty())
+        val fewer = first.withValue("CUSTOM:a", null)
+        assertEquals(LabOverrideKind.REMOVED, first.compareWith(fewer).single().kind)
+        assertEquals(LabOverrideKind.ADDED, fewer.compareWith(first).single().kind)
+    }
+
+    @Test
     fun roundTripRetainsCustomTextAndOverlappingNamespaces() {
         val values = LabBook().edit("EXTENSIONS:pinComplexityPolicy", "true")
             .edit("INFO:pinComplexityPolicy", "false")

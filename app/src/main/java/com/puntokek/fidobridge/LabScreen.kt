@@ -215,8 +215,9 @@ fun LabScreen() {
                     panel = ""
                 }
             },
-            onDelete = { panel = "delete" }, close = { panel = "" }
+            onCompare = { panel = "compare" }, onDelete = { panel = "delete" }, close = { panel = "" }
         )
+        "compare" -> ProfileComparison(book, close = { panel = "profiles" })
         "save-draft" -> if (working != null) {
             SaveDraftDialog(book, working, onSave = { next ->
                 draft = null
@@ -328,6 +329,7 @@ private fun ProfilePicker(
     book: LabBook,
     onSelect: (LabBook) -> Unit,
     onDraft: (duplicate: Boolean) -> Unit,
+    onCompare: () -> Unit,
     onDelete: () -> Unit,
     close: () -> Unit
 ) {
@@ -347,6 +349,11 @@ private fun ProfilePicker(
                 } else {
                     Text("Delete a profile before creating another.")
                 }
+                if (book.profiles.size > 1) {
+                    OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = onCompare) {
+                        Text("Compare saved profiles")
+                    }
+                }
                 HorizontalDivider()
                 book.profiles.forEach { item ->
                     TextButton(modifier = Modifier.fillMaxWidth(), onClick = { onSelect(book.select(item.name)) }) {
@@ -359,6 +366,77 @@ private fun ProfilePicker(
             }
         },
         confirmButton = { TextButton(onClick = close) { Text("Close") } }
+    )
+}
+
+@Composable
+private fun ProfileComparison(book: LabBook, close: () -> Unit) {
+    val current = book.active
+    val choices = book.profiles.filterNot { it.name == current.name }
+    var selected by rememberSaveable { mutableStateOf(choices.singleOrNull()?.name.orEmpty()) }
+    val compared = choices.firstOrNull { it.name == selected }
+    val differences = remember(current, compared) { compared?.let(current::compareWith).orEmpty() }
+    val counts = remember(differences) { differences.groupingBy { it.kind }.eachCount() }
+    val scroll = rememberLazyListState()
+    fun select(name: String) {
+        selected = name
+        scroll.requestScrollToItem(0)
+    }
+
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("Compare saved profiles") },
+        text = {
+            LazyColumn(
+                state = scroll,
+                modifier = Modifier.fillMaxWidth().heightIn(max = 440.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                item(key = "overview") {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Current: ${current.name}")
+                        if (compared == null) {
+                            Text(if (choices.isEmpty()) "Save a second profile to compare." else "Choose another saved profile.")
+                        } else {
+                            Text("Compared: ${compared.name}")
+                            Text(
+                                "Added ${counts[LabOverrideKind.ADDED] ?: 0} · " +
+                                    "Changed ${counts[LabOverrideKind.CHANGED] ?: 0} · " +
+                                    "Removed ${counts[LabOverrideKind.REMOVED] ?: 0}",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text("Differences show current → compared. This view does not change either profile.")
+                        }
+                    }
+                }
+                if (compared == null) {
+                    items(choices, key = { "profile:" + it.name }) { choice ->
+                        OutlinedButton(onClick = { select(choice.name) }, modifier = Modifier.fillMaxWidth()) {
+                            Text(choice.name)
+                        }
+                    }
+                } else if (differences.isEmpty()) {
+                    item(key = "empty") {
+                        Text("These profiles have the same sample overrides.")
+                    }
+                } else {
+                    items(differences, key = { it.field.id }) { row ->
+                        OutlinedCard(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("${row.kind.label} · ${row.field.key}", style = MaterialTheme.typography.titleSmall)
+                                Text(row.field.group.title + " / " + row.field.name, style = MaterialTheme.typography.bodySmall)
+                                Text("Current: ${row.current ?: "No override"}", style = MaterialTheme.typography.bodyMedium)
+                                Text("Compared: ${row.compared ?: "No override"}", style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = close) { Text("Done") } },
+        dismissButton = if (compared != null && choices.size > 1) {
+            { TextButton(onClick = { select("") }) { Text("Change profile") } }
+        } else null
     )
 }
 

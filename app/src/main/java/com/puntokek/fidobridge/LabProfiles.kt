@@ -116,3 +116,24 @@ internal data class LabBook(val profiles: List<LabProfile> = listOf(LabProfile()
     fun reset() = LabBook(listOf(LabProfile(active.name)) + profiles.drop(1))
     fun delete() = if (profiles.size > 1) LabBook(profiles.drop(1)) else this
 }
+
+internal enum class LabOverrideKind(val label: String) {
+    ADDED("Added"), CHANGED("Changed"), REMOVED("Removed")
+}
+
+internal data class LabOverrideDiff(val field: LabField, val current: String?, val compared: String?) {
+    val kind get() = when {
+        current == null -> LabOverrideKind.ADDED
+        compared == null -> LabOverrideKind.REMOVED
+        else -> LabOverrideKind.CHANGED
+    }
+}
+
+/** Compare explicit dummy overrides from current → compared, never live/provider values. */
+internal fun LabProfile.compareWith(compared: LabProfile): List<LabOverrideDiff> {
+    val custom = (customKeys + compared.customKeys).distinct().sorted().map(::customLabField)
+    val changed = (labCatalog + custom).filter { changes[it.id] != compared.changes[it.id] }
+    return labSections(changed).flatMap { section ->
+        section.fields.map { field -> LabOverrideDiff(field, changes[field.id], compared.changes[field.id]) }
+    }
+}
