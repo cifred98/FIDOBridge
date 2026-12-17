@@ -37,4 +37,4 @@ internal enum class SessionEvent(val layer: String, val title: String, val expla
     PROVIDER_FAILED("Provider", "Credential operation failed", "Check the configured provider and its support for this operation.")
 }
 
-internal data class LogEntry(val timestamp: Instant, val event: SessionEvent)
+internal data class LogEntry(val id: Long, val timestamp: Instant, val event: SessionEvent)

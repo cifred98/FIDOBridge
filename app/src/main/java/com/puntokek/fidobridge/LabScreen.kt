@@ -106,6 +106,7 @@ fun LabScreen() {
                         }
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { panel = "profile-preview" }) { Text("Preview profile") }
                         TextButton(onClick = { panel = "custom" }, enabled = profile.customKeys.size < MAX_CUSTOM_FIELDS) {
                             Text("Add custom field")
                         }
@@ -246,6 +247,7 @@ fun LabScreen() {
             onCompare = { panel = "compare" }, onDelete = { panel = "delete" }, close = { panel = "" }
         )
         "compare" -> ProfileComparison(book, close = { panel = "profiles" })
+        "profile-preview" -> ProfilePreview(profile, unsaved = working != null, close = { panel = "" })
         "save-draft" -> if (working != null) {
             SaveDraftDialog(book, working, onSave = { next ->
                 draft = null
@@ -436,6 +438,67 @@ private fun ProfilePicker(
 }
 
 @Composable
+private fun ProfilePreview(profile: LabProfile, unsaved: Boolean, close: () -> Unit) {
+    var showBaseSamples by rememberSaveable { mutableStateOf(false) }
+    val groups = remember(profile, showBaseSamples) { profile.previewGroups(showBaseSamples) }
+    val warnings = remember(profile) { profile.warnings() }
+    val scroll = rememberLazyListState()
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("Offline profile preview") },
+        text = {
+            LazyColumn(
+                state = scroll,
+                modifier = Modifier.fillMaxWidth().heightIn(max = 440.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                item(key = "overview") {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(if (unsaved) "Unsaved draft" else "Profile: ${profile.name}", style = MaterialTheme.typography.titleSmall)
+                        Text("Read-only samples from this profile. These are not live connection or password manager settings.")
+                        if (profile.changes.isEmpty()) Text("No overrides or custom fields have been configured.")
+                        FilterChip(
+                            selected = showBaseSamples,
+                            onClick = {
+                                showBaseSamples = !showBaseSamples
+                                scroll.requestScrollToItem(0)
+                            },
+                            label = { Text("Show unchanged catalog samples") }
+                        )
+                    }
+                }
+                if (warnings.isNotEmpty()) item(key = "sample-notes") {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Sample consistency notes", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+                        warnings.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    }
+                }
+                groups.forEach { group ->
+                    item(key = "group:${group.group.name}") {
+                        Text(group.group.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+                    }
+                    items(group.entries, key = { it.field.id }) { row ->
+                        OutlinedCard(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("${row.field.name} (${row.field.key})", style = MaterialTheme.typography.titleSmall)
+                                Text("${row.source.label}: ${row.value}", style = MaterialTheme.typography.bodyMedium)
+                                if (row.source == LabPreviewSource.OVERRIDE) {
+                                    Text(
+                                        "Catalog sample: ${row.field.example ?: "Not preset"}",
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = close) { Text("Close") } }
+    )
+}
+
+@Composable
 private fun ProfileComparison(book: LabBook, close: () -> Unit) {
     val current = book.active
     val choices = book.profiles.filterNot { it.name == current.name }
@@ -530,7 +593,7 @@ private fun DraftBar(draft: LabDraft, save: () -> Unit, discard: () -> Unit) {
                 else "Copy of “$source” · ${draft.working.changes.size} overrides",
                 style = MaterialTheme.typography.bodyMedium
             )
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = save) { Text("Save as new profile") }
                 TextButton(onClick = discard) { Text("Discard") }
             }

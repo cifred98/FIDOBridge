@@ -7,6 +7,7 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.CameraState
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -30,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LiveData
 import androidx.lifecycle.Observer
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
@@ -40,7 +42,11 @@ import com.puntokek.fidobridge.transport.cable.CableTransportService
 import com.puntokek.fidobridge.ui.connect.*
 
 @Composable
-internal fun CableQrScanScreen(onBack: () -> Unit, onOpenExamples: () -> Unit) {
+internal fun CableQrScanScreen(
+    onBack: () -> Unit,
+    onOpenExamples: () -> Unit,
+    isRouteCurrent: () -> Boolean,
+) {
     val context = LocalContext.current
     val currentSession by CableTransportService.currentSession.collectAsState()
     val status by CableTransportService.status.collectAsState()
@@ -49,6 +55,7 @@ internal fun CableQrScanScreen(onBack: () -> Unit, onOpenExamples: () -> Unit) {
     var requested by rememberSaveable { mutableStateOf(currentSession != null) }
     var requestedPermissions by rememberSaveable { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
+    var inputGeneration by remember { mutableIntStateOf(0) }
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
@@ -61,12 +68,16 @@ internal fun CableQrScanScreen(onBack: () -> Unit, onOpenExamples: () -> Unit) {
         if (!context.openSettings(intent)) problem = "Open Android Settings to check access, then try again."
     }
 
-    fun start(code: String) {
+    // ML Kit may finish between a navigation/mode event and Compose disposing the old preview.
+    fun currentInput(generation: Int, fromManual: Boolean): Boolean =
+        isRouteCurrent() && inputGeneration == generation && manual == fromManual &&
+            problem == null && !requested && CableTransportService.currentSession.value == null
+
+    fun start(code: String, generation: Int, fromManual: Boolean) {
+        if (!currentInput(generation, fromManual)) return
         // A radio may have been switched off while the camera was running.
         device = context.readReadiness()
-        if (device.qr(manual) != QrReadiness.READY || requested ||
-            CableTransportService.currentSession.value != null
-        ) return
+        if (device.qr(fromManual) != QrReadiness.READY) return
         if (!code.startsWith("FIDO:/", ignoreCase = true) ||
             !CableTransportService.startSessionFromQr(code)
         ) {
@@ -103,6 +114,7 @@ internal fun CableQrScanScreen(onBack: () -> Unit, onOpenExamples: () -> Unit) {
                 } else {
                     Button(onClick = {
                         device = context.readReadiness()
+                        inputGeneration++
                         requested = false
                     }) { Text(if (manual) "Enter another code" else "Scan again") }
                     ProviderHelpButton(afterSession = true)
@@ -118,6 +130,7 @@ internal fun CableQrScanScreen(onBack: () -> Unit, onOpenExamples: () -> Unit) {
                     modifier = Modifier.politeAnnouncement())
                 Button(onClick = {
                     device = context.readReadiness()
+                    inputGeneration++
                     problem = null
                 }) { Text("Try again") }
             } else when (readiness) {
@@ -171,19 +184,29 @@ internal fun CableQrScanScreen(onBack: () -> Unit, onOpenExamples: () -> Unit) {
                     }
                     TextButton(onClick = { device = context.readReadiness() }) { Text("Check again") }
                 }
-                QrReadiness.READY -> if (manual) {
-                    ManualEntry { start(it) }
-                } else {
-                    Text("Point the camera at the passkey QR code in your browser. Scanning starts a session.")
-                    QrScannerView(
-                        onQrCodeScanned = { start(it) },
-                        onError = { problem = "Camera unavailable. Close other camera apps or enter a test code." },
-                    )
+                QrReadiness.READY -> {
+                    val generation = inputGeneration
+                    key(generation) {
+                        if (manual) {
+                            ManualEntry { start(it, generation, fromManual = true) }
+                        } else {
+                            Text("Point the camera at the passkey QR code in your browser. Scanning starts a session.")
+                            QrScannerView(
+                                onQrCodeScanned = { start(it, generation, fromManual = false) },
+                                onError = {
+                                    if (currentInput(generation, fromManual = false)) {
+                                        problem = "Camera unavailable. Check camera access, close other camera apps, or enter a test code."
+                                    }
+                                },
+                            )
+                        }
+                    }
                 }
             }
 
             if (device.hasCamera && device.hasBle) {
                 TextButton(onClick = {
+                    inputGeneration++
                     manual = !manual
                     problem = null
                 }) { Text(if (manual) "Use camera" else "Enter a test code manually") }
@@ -260,6 +283,7 @@ private fun QrScannerView(onQrCodeScanned: (String) -> Unit, onError: () -> Unit
         var disposed = false
         var finished = false
         var provider: ProcessCameraProvider? = null
+        var cameraState: LiveData<CameraState>? = null
         val preview = Preview.Builder().build().apply { setSurfaceProvider(view.surfaceProvider) }
         val analysis = ImageAnalysis.Builder()
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
@@ -273,6 +297,11 @@ private fun QrScannerView(onQrCodeScanned: (String) -> Unit, onError: () -> Unit
                 finished = true
                 fail()
             }
+        }
+
+        val cameraObserver = Observer<CameraState> { state ->
+            // Binding can succeed before Android reports that the camera cannot open.
+            if (state?.error != null) reportFailure()
         }
 
         analysis.setAnalyzer(main) { frame ->
@@ -314,7 +343,9 @@ private fun QrScannerView(onQrCodeScanned: (String) -> Unit, onError: () -> Unit
                         val selector = if (camera.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)) {
                             CameraSelector.DEFAULT_BACK_CAMERA
                         } else CameraSelector.DEFAULT_FRONT_CAMERA
-                        camera.bindToLifecycle(owner, selector, preview, analysis)
+                        val boundCamera = camera.bindToLifecycle(owner, selector, preview, analysis)
+                        cameraState = boundCamera.cameraInfo.cameraState
+                        cameraState?.observe(owner, cameraObserver)
                     } catch (_: Exception) {
                         reportFailure()
                     }
@@ -327,6 +358,7 @@ private fun QrScannerView(onQrCodeScanned: (String) -> Unit, onError: () -> Unit
         onDispose {
             disposed = true
             view.previewStreamState.removeObserver(streamObserver)
+            cameraState?.removeObserver(cameraObserver)
             analysis.clearAnalyzer()
             provider?.unbind(preview, analysis)
             scanner.close()

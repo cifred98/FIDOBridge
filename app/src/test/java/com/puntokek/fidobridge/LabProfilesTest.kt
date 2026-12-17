@@ -181,6 +181,38 @@ class LabProfilesTest {
     }
 
     @Test
+    fun previewGroupsLocalOverridesAndCustomSamplesWithoutChangingTheirValues() {
+        val profile = LabProfile("Examples")
+            .withValue("CUSTOM:note", "mode=alpha=beta")
+            .withValue("EXTENSIONS:credProps", "omitted")
+            .withValue("OPTIONS:rk", "true") // Same as the base sample, but still explicit.
+        val groups = profile.previewGroups()
+        assertEquals(listOf(LabGroup.OPTIONS, LabGroup.EXTENSIONS, LabGroup.CUSTOM), groups.map { it.group })
+        val rows = groups.flatMap { it.entries }
+        assertEquals(listOf("true", "omitted", "mode=alpha=beta"), rows.map { it.value })
+        assertEquals(listOf(LabPreviewSource.OVERRIDE, LabPreviewSource.OVERRIDE, LabPreviewSource.CUSTOM),
+            rows.map { it.source })
+        assertEquals("true", rows.first().field.example)
+        assertNull(rows[1].field.example)
+        assertEquals(3, profile.changes.size)
+    }
+
+    @Test
+    fun previewCanShowKnownBaseSamplesWithoutInventingDefaultsOrOverwritingDraft() {
+        val book = LabBook()
+        assertTrue(book.active.previewGroups().isEmpty())
+        val draft = requireNotNull(book.startDraft(duplicate = true)).edit("OPTIONS:rk", "false")
+        val rows = draft.working.previewGroups(includeBaseSamples = true).flatMap { it.entries }.associateBy { it.field.id }
+        assertEquals("false", rows["OPTIONS:rk"]?.value)
+        assertEquals(LabPreviewSource.OVERRIDE, rows["OPTIONS:rk"]?.source)
+        assertEquals("true", rows["OPTIONS:uv"]?.value)
+        assertEquals(LabPreviewSource.BASE, rows["OPTIONS:uv"]?.source)
+        assertNull(rows["OPTIONS:clientPin"])
+        assertTrue(book.active.changes.isEmpty())
+        assertEquals(mapOf("OPTIONS:rk" to "false"), draft.working.changes)
+    }
+
+    @Test
     fun roundTripRetainsCustomTextAndOverlappingNamespaces() {
         val values = LabBook().edit("EXTENSIONS:pinComplexityPolicy", "true")
             .edit("INFO:pinComplexityPolicy", "false")

@@ -63,7 +63,7 @@ fun DebugLogPanel(modifier: Modifier = Modifier) {
                 )
             }
         }
-        items(entries) { entry ->
+        items(entries, key = { it.id }) { entry ->
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(14.dp),

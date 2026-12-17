@@ -37,14 +37,15 @@ private enum class Destination(val label: String) {
 private fun MainScreen() {
     var tab by rememberSaveable { mutableStateOf(Destination.CONNECT) }
     var scanning by rememberSaveable { mutableStateOf(false) }
-    var exampleEntry by rememberSaveable { mutableIntStateOf(0) }
+    var scanEntry by rememberSaveable { mutableIntStateOf(0) }
     val screenState = rememberSaveableStateHolder()
 
     fun openExamples() {
         // A stale QR action must not take the user away from a newly active session.
         if (scanning && CableTransportService.currentSession.value != null) return
         scanning = false
-        exampleEntry++
+        // An explicit shortcut starts at the index; a regular tab switch restores its pane.
+        screenState.removeState(Destination.TRACE.name)
         tab = Destination.TRACE
     }
 
@@ -68,20 +69,26 @@ private fun MainScreen() {
     ) { insets ->
         Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding()) {
             if (scanning) {
-                CableQrScanScreen(
-                    onBack = { scanning = false },
-                    onOpenExamples = ::openExamples,
-                )
+                val entry = scanEntry
+                key(entry) {
+                    CableQrScanScreen(
+                        onBack = { scanning = false },
+                        onOpenExamples = ::openExamples,
+                        isRouteCurrent = { scanning && scanEntry == entry },
+                    )
+                }
             } else {
                 screenState.SaveableStateProvider(tab.name) {
                     when (tab) {
                         Destination.CONNECT -> ConnectScreen(
-                            onScan = { scanning = true },
+                            onScan = {
+                                scanEntry++
+                                scanning = true
+                            },
                             onOpenExamples = ::openExamples,
                         )
                         Destination.LAB -> LabScreen()
-                        // Explicit example links start at the index, not a restored detail or status tab.
-                        Destination.TRACE -> key(exampleEntry) { TraceScreen() }
+                        Destination.TRACE -> TraceScreen()
                     }
                 }
             }

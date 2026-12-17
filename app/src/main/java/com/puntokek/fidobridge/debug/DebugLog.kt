@@ -9,11 +9,12 @@ import java.time.Instant
 internal class StatusHistory(private val enabled: Boolean) {
     private val current = MutableStateFlow<List<LogEntry>>(emptyList())
     val entries = current.asStateFlow()
+    private var nextId = 0L
 
     @Synchronized
     fun record(event: SessionEvent) {
         if (!enabled) return
-        current.value = listOf(LogEntry(Instant.now(), event)) + current.value.take(MAX_ENTRIES - 1)
+        current.value = listOf(LogEntry(nextId++, Instant.now(), event)) + current.value.take(MAX_ENTRIES - 1)
     }
 
     @Synchronized

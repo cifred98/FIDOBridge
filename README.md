@@ -31,10 +31,10 @@ The phone running FIDOBridge needs **Android 14 or newer**. For live registratio
 ### Browser QR (hybrid)
 
 1. On a nearby computer, start registration or sign-in on your test site and choose the option to use another device. Leave the browser’s QR code visible.
-2. On the phone, open **Connect** and choose the QR scanner. Allow camera and Nearby devices access when prompted.
-3. Scan the code. Review the site and operation in the password manager, approve only the expected request, and check the final result in the browser.
+2. On the phone, open **Connect** and choose the QR scanner. Scanning needs camera access. If the camera is unavailable, you can enter a fresh code from your own test browser instead. Both paths need Nearby devices access.
+3. Scan or enter the code. Review the site and operation in the password manager, approve only the expected request, and check the final result in the browser.
 
-This path requires a compatible camera, Bluetooth Low Energy advertising, proximity to the client and network access to the tunnel. NFC and host card emulation (HCE) are **optional**. If the scanner cannot start, check camera access, Bluetooth, Nearby devices and device capabilities before requesting a fresh QR code.
+QR sign-in requires Bluetooth Low Energy advertising, proximity to the client and network access to the tunnel. NFC and host card emulation (HCE) are **optional**. If the scanner cannot start, check camera access, Bluetooth, Nearby devices and device capabilities before requesting a fresh QR code.
 
 ### NFC tap
 
@@ -46,13 +46,13 @@ The Android HCE service receives taps in the background. The scanner, camera and
 
 ## Explore the protocol
 
-**Developer Lab** opens the full reference catalog, with common registration and sign-in fields first, then compatibility and diagnostics. Search by abbreviation or meaning, then select a field for its explanation, support status and reference. For example, `rk` refers to discoverable credentials. The status distinguishes bridge code from provider-dependent, client-side, partially implemented and preview-only behavior. It is not a compatibility test of the installed password manager.
+**Developer Lab** opens the full reference catalog, with common registration and sign-in fields first, then compatibility and diagnostics. Search by abbreviation or meaning, then select a field for its explanation, support status and reference. For example, `rk` refers to discoverable credentials. Use **Show catalog legend** to distinguish the spec definition, support label and offline sample. **In bridge**, **Provider**, **Partial**, **Client** and **Preview only** describe implementation scope, not the result of a compatibility test on this phone. Use **Clear all filters** to return to the full catalog.
 
-Choose **Duplicate current as draft** or **Start an empty draft** from the profile picker. Edit a field or add a custom one, review **Changes**, then name and save the draft as a new profile or discard it. Draft edits leave the original profile untouched. Saved profiles persist, so use dummy values only. Profiles model examples; they do not change live requests, provider approval, advertised capabilities or the inspector’s built-in fixtures.
+Choose **Duplicate current as draft** or **Start an empty draft** from the profile picker. Edit a field or add a custom one, then use **Preview profile** to review configured values and, optionally, unchanged catalog samples. Save the draft under a new name or discard it. Draft edits leave the original profile untouched. Saved profiles stay on the device and are excluded from Android backup and device transfer. Use dummy values only. Profiles model examples; they do not change live requests, provider approval, advertised capabilities or the inspector’s built-in fixtures.
 
-In **Inspector → Examples**, select a sample, search decoded fields by name, value or explanation, then choose **Show bytes** from a field to highlight its range in the sample. The examples include NFC command and response envelopes (APDUs), CTAP status and CBOR fields, WebAuthn authenticator data and hybrid setup metadata. An NFC exchange can succeed while the credential operation fails: compare the two status fields in the error example. The examples are synthetic, not captured sessions or a general-purpose decoder for arbitrary packets.
+In **Inspector → Examples**, select a sample, search decoded fields by name, value or explanation, then choose **Show bytes** from a field to highlight its range in the sample. Use **Show all fields** (or **Clear search and close** from the byte view) to reset the search without leaving the example. The examples include NFC command and response envelopes (APDUs), CTAP status and CBOR fields, WebAuthn authenticator data and hybrid setup metadata. An NFC exchange can succeed while the credential operation fails: compare the two status fields in the error example. The examples are synthetic, not captured sessions or a general-purpose decoder for arbitrary packets.
 
-In debug builds, **Inspector → Session status** shows the last 100 events, newest first. Entries contain a timestamp and a predefined stage or outcome, not raw commands, QR codes, provider responses, credentials or exception text. The timeline is process-local; use **Clear** to empty it. A provider response or a closed tunnel does not mean the site accepted the sign-in.
+Debug builds automatically keep the last 100 predefined events in memory, even when the Inspector is closed. Open **Inspector → Session status** to view them. **Clear** empties the list without turning off collection. The app does not record packet bytes, QR codes, provider responses, credentials or exception text in this timeline. Release builds do not collect it. A provider response or a closed tunnel does not mean the site accepted the sign-in.
 
 ## Coverage and limits
 
@@ -62,6 +62,8 @@ In debug builds, **Inspector → Session status** shows the last 100 events, new
 | `MakeCredential` / `GetAssertion` | Delegated to Android Credential Manager. Both request user verification; availability depends on the provider and platform. |
 | Other commands and extensions | Catalog coverage is not protocol implementation. The router does not implement other commands such as authenticator reset, client PIN or credential management. |
 | Hardware validation | Pending. Neither general phone/reader compatibility nor conformance is claimed. |
+
+**Experimental compatibility:** Capability discovery deliberately does not advertise optional provider features such as discoverable credentials or built-in user verification. Some clients may therefore filter out this authenticator for requests that require those advertised features, before Android shows a prompt. Validate on a reference browser and provider before treating the branch as release-ready; enabling offline Lab settings will not change this.
 
 **Upgrades:** older verification and capability overrides remain stored but are ignored for live requests and capability discovery. The bridge no longer rewrites presence, verification or backup flags. The older registration path still uses the bridge’s configured AAGUID and attestation format, including its existing local key and certificate for packed attestation. This is not a hardware provenance guarantee or a migration of that identity.
 

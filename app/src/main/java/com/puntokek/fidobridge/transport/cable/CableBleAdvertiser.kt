@@ -23,18 +23,38 @@ class CableBleAdvertiser(private val context: Context) {
         )
     }
 
-    private var advertiser: BluetoothLeAdvertiser? = null
-    private var isAdvertising = false
+    private var activeAttempt: AdvertisingAttempt? = null
 
-    private val advertiseCallback = object : AdvertiseCallback() {
+    private inner class AdvertisingAttempt(val advertiser: BluetoothLeAdvertiser) : AdvertiseCallback() {
+        var started = false
+
         override fun onStartSuccess(settingsInEffect: AdvertiseSettings?) {
-            DebugLog.record(SessionEvent.BLE_READY)
-            isAdvertising = true
+            synchronized(this@CableBleAdvertiser) {
+                if (activeAttempt !== this) {
+                    // Android may report success after cancellation. Stop this registration only.
+                    stop()
+                } else {
+                    started = true
+                    DebugLog.record(SessionEvent.BLE_READY)
+                }
+            }
         }
 
         override fun onStartFailure(errorCode: Int) {
-            DebugLog.record(SessionEvent.BLE_FAILED)
-            isAdvertising = false
+            synchronized(this@CableBleAdvertiser) {
+                if (activeAttempt === this) {
+                    activeAttempt = null
+                    DebugLog.record(SessionEvent.BLE_FAILED)
+                }
+            }
+        }
+
+        fun stop() {
+            try {
+                advertiser.stopAdvertising(this)
+            } catch (_: SecurityException) {
+                // Permission may have been withdrawn after starting.
+            }
         }
     }
 
@@ -44,6 +64,7 @@ class CableBleAdvertiser(private val context: Context) {
      * @param advertPayload The 20-byte BLE service data (from CableCrypto.encryptEid)
      * @return true if advertising was initiated (actual start is async via callback)
      */
+    @Synchronized
     fun startAdvertising(advertPayload: ByteArray): Boolean {
         require(advertPayload.size == CableConstants.ADVERT_SIZE) {
             "Advert payload must be ${CableConstants.ADVERT_SIZE} bytes"
@@ -55,10 +76,8 @@ class CableBleAdvertiser(private val context: Context) {
             return false
         }
 
-        advertiser = adapter.bluetoothLeAdvertiser
-        if (advertiser == null) {
-            return false
-        }
+        val advertiser = adapter.bluetoothLeAdvertiser ?: return false
+        if (activeAttempt != null) return false
 
         val settings = AdvertiseSettings.Builder()
             .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
@@ -74,27 +93,27 @@ class CableBleAdvertiser(private val context: Context) {
             .addServiceData(CABLE_SERVICE_UUID, advertPayload)
             .build()
 
-        try {
-            advertiser?.startAdvertising(settings, data, advertiseCallback)
-            return true
-        } catch (e: SecurityException) {
-            return false
+        val attempt = AdvertisingAttempt(advertiser)
+        activeAttempt = attempt
+        return try {
+            advertiser.startAdvertising(settings, data, attempt)
+            true
+        } catch (_: SecurityException) {
+            activeAttempt = null
+            false
         }
     }
 
     /**
      * Stop BLE advertising.
      */
+    @Synchronized
     fun stopAdvertising() {
-        if (isAdvertising) {
-            try {
-                advertiser?.stopAdvertising(advertiseCallback)
-            } catch (_: SecurityException) {
-                // Permission may have been withdrawn after starting.
-            }
-            isAdvertising = false
-        }
+        val attempt = activeAttempt ?: return
+        activeAttempt = null
+        attempt.stop()
     }
 
-    fun isCurrentlyAdvertising(): Boolean = isAdvertising
+    @Synchronized
+    fun isCurrentlyAdvertising(): Boolean = activeAttempt?.started == true
 }

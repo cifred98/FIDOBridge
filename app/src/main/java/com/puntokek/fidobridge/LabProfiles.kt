@@ -137,3 +137,22 @@ internal fun LabProfile.compareWith(compared: LabProfile): List<LabOverrideDiff>
         section.fields.map { field -> LabOverrideDiff(field, changes[field.id], compared.changes[field.id]) }
     }
 }
+
+internal enum class LabPreviewSource(val label: String) {
+    OVERRIDE("Profile override"), CUSTOM("Custom sample"), BASE("Unchanged catalog sample")
+}
+
+internal data class LabPreviewEntry(val field: LabField, val value: String, val source: LabPreviewSource)
+internal data class LabPreviewGroup(val group: LabGroup, val entries: List<LabPreviewEntry>)
+
+/** Read only local profile data and the static catalog. These are not effective sign-in values. */
+internal fun LabProfile.previewGroups(includeBaseSamples: Boolean = false): List<LabPreviewGroup> =
+    fields().mapNotNull { field ->
+        val configured = changes[field.id]
+        when {
+            configured != null && field.group == LabGroup.CUSTOM -> LabPreviewEntry(field, configured, LabPreviewSource.CUSTOM)
+            configured != null -> LabPreviewEntry(field, configured, LabPreviewSource.OVERRIDE)
+            includeBaseSamples && field.example != null -> LabPreviewEntry(field, field.example, LabPreviewSource.BASE)
+            else -> null
+        }
+    }.groupBy { it.field.group }.map { (group, entries) -> LabPreviewGroup(group, entries) }

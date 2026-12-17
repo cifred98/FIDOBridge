@@ -32,6 +32,22 @@ class StatusHistoryTest {
         assertTrue(history.entries.value.isEmpty())
     }
 
+    @Test
+    fun eventKeysStayStableWhenNewEventsArriveOrHistoryIsCleared() {
+        val history = StatusHistory(enabled = true)
+        history.record(SessionEvent.GET_INFO)
+        val first = history.entries.value.single()
+        history.record(SessionEvent.GET_INFO)
+
+        assertEquals(first, history.entries.value.last())
+        val secondId = history.entries.value.first().id
+        assertTrue(secondId > first.id)
+
+        history.clear()
+        history.record(SessionEvent.GET_INFO)
+        assertTrue(history.entries.value.single().id > secondId)
+    }
+
     @OptIn(ExperimentalUnsignedTypes::class)
     @Test
     fun sessionObjectsDoNotFormatPayloads() {

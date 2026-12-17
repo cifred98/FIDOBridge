@@ -14,16 +14,18 @@ Use this checklist on a clean install and, where available, an upgrade from the 
 | --- | --- |
 | **QR without NFC or HCE** | The app installs, **Connect** shows that NFC tap is unavailable, and **Browser QR** remains usable with compatible Bluetooth, camera, network and permissions. Register and sign in from the test browser. |
 | **NFC available** | With NFC enabled on an HCE-capable phone, **Connect** indicates readiness even with camera and Nearby devices access denied. On a compatible reader, register and sign in. Disable NFC, return to **Connect**, and check that its status updates. |
-| **Permission and radio changes** | Deny camera and Nearby devices separately, and check that QR explains which access is missing. Return from Android Settings and confirm the readiness labels refresh. |
+| **Permission and radio changes** | Deny camera and Nearby devices separately. Manual entry should still be offered without camera access, but both QR paths still need Nearby devices access. Return from Android Settings and confirm the readiness labels refresh. |
 | **Cancellation and recovery** | Cancel from the provider prompt and, separately, use **Cancel session** in Browser QR. Neither should complete sign-in. Start a fresh request and check that retry works. Compare a disconnected session with a completed one: the test browser or reader is the source of truth for the result. |
 
 ## Developer Lab and Inspector
 
-- [ ] **Developer Lab** shows the full catalog, with **Common registration and sign-in** and **Compatibility and diagnostics** first. Search by code or meaning, check an uncommon entry is findable, and clear the search to recover the full list.
-- [ ] From the profile picker, choose **Duplicate current as draft** or **Start an empty draft**. Edit dummy values, check **Changes**, and discard: saved profiles must not change. Repeat and save under a unique name: the original and new profile must remain distinct.
-- [ ] In **Inspector → Examples**, open an NFC/CTAP, QR hybrid or WebAuthn example. Search decoded fields by name, value or explanation, clear the search, then choose **Show bytes** to locate the matching range in the synthetic sample. The walkthroughs should explain why a connection can succeed while the credential operation fails.
-- [ ] In **Inspector → Session status** (debug only), check a test attempt produces only readable timestamps and stage or outcome labels, with no identifiers or payloads. **Clear** empties the list. A live status event must not appear as a decoded fixture. Release builds should not expose this timeline.
+- [ ] **Developer Lab** shows the full catalog, with **Common registration and sign-in** and **Compatibility and diagnostics** first. Tap **Show catalog legend**, search by code or meaning, then choose a label from **Status: All**. **Clear all filters** must restore the full list.
+- [ ] From the profile picker, choose **Duplicate current as draft** or **Start an empty draft**. Edit dummy values, check **Preview profile**, and discard: saved profiles must not change. Repeat and save under a unique name: the original and new profile must remain distinct.
+- [ ] In **Inspector → Examples**, open an NFC/CTAP, QR hybrid or WebAuthn example. Search decoded fields by name, value or explanation. Use **Show bytes** and then **Clear search and close**; all fields should return in the same example. Repeat with **Show all fields** on the sample itself.
+- [ ] Start a test attempt from **Connect**. In a debug build, **Inspector → Session status** should show predefined events even if it wasn't open during the attempt. **Clear** empties the list. A live status event must not appear as an example, and release builds must not offer the timeline.
 - [ ] Compare live capability claims before and after a Lab sample edit, using the test client's capability display if available. The edit must not change the live response or mark an unsupported feature as implemented. On upgrade, old capability and verification preferences should not reappear as live behavior.
+
+- [ ] On a reference browser and provider, check a test registration that requires a discoverable credential or verification. Record whether the browser offers FIDOBridge and reaches the provider prompt; a client can filter out authenticators based on advertised capabilities before the provider runs. Do not treat an omitted capability as verified by the provider.
 
 ## What is verified
 
