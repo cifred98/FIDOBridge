@@ -40,7 +40,7 @@ import com.puntokek.fidobridge.transport.cable.CableTransportService
 import com.puntokek.fidobridge.ui.connect.*
 
 @Composable
-internal fun CableQrScanScreen(onBack: () -> Unit) {
+internal fun CableQrScanScreen(onBack: () -> Unit, onOpenExamples: () -> Unit) {
     val context = LocalContext.current
     val currentSession by CableTransportService.currentSession.collectAsState()
     val status by CableTransportService.status.collectAsState()
@@ -106,11 +106,13 @@ internal fun CableQrScanScreen(onBack: () -> Unit) {
                         requested = false
                     }) { Text(if (manual) "Enter another code" else "Scan again") }
                     ProviderHelpButton(afterSession = true)
+                    ExamplesLink(onOpenExamples)
                 }
                 return@Column
             }
 
             val issue = problem
+            val readiness = device.qr(manual)
             if (issue != null) {
                 Text(issue, color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.politeAnnouncement())
@@ -118,7 +120,7 @@ internal fun CableQrScanScreen(onBack: () -> Unit) {
                     device = context.readReadiness()
                     problem = null
                 }) { Text("Try again") }
-            } else when (device.qr(manual)) {
+            } else when (readiness) {
                 QrReadiness.NO_BLUETOOTH -> Text(
                     "QR sign-in needs Bluetooth Low Energy on this phone.",
                     modifier = Modifier.politeAnnouncement(),
@@ -185,6 +187,12 @@ internal fun CableQrScanScreen(onBack: () -> Unit) {
                     manual = !manual
                     problem = null
                 }) { Text(if (manual) "Use camera" else "Enter a test code manually") }
+            }
+
+            // Do not invite navigation while the camera or manual-entry UI is accepting a code.
+            if (issue != null || readiness != QrReadiness.READY) {
+                Text("You can explore example exchanges without starting a session.")
+                ExamplesLink(onOpenExamples)
             }
         }
     }

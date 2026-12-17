@@ -29,7 +29,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.puntokek.fidobridge.transport.cable.CableTransportService
 
 @Composable
-internal fun ConnectScreen(onScan: () -> Unit) {
+internal fun ConnectScreen(onScan: () -> Unit, onOpenExamples: () -> Unit) {
     val context = LocalContext.current
     val device by rememberReadiness()
     val session by CableTransportService.currentSession.collectAsState()
@@ -104,6 +104,14 @@ internal fun ConnectScreen(onScan: () -> Unit) {
             }
             OutlinedCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Explore offline", style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.semantics { heading() })
+                    Text("See what goes over NFC and browser QR with annotated examples. No reader, browser or test account needed.")
+                    ExamplesLink(onOpenExamples)
+                }
+            }
+            OutlinedCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Password manager", style = MaterialTheme.typography.titleLarge,
                         modifier = Modifier.semantics { heading() })
                     Text("FIDOBridge uses Android’s credential provider. Only approve requests you started.")
@@ -112,6 +120,11 @@ internal fun ConnectScreen(onScan: () -> Unit) {
             }
         }
     }
+}
+
+@Composable
+internal fun ExamplesLink(onClick: () -> Unit) {
+    OutlinedButton(onClick = onClick) { Text("View protocol examples") }
 }
 
 internal fun Modifier.politeAnnouncement(): Modifier = semantics { liveRegion = LiveRegionMode.Polite }
