@@ -6,6 +6,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -64,6 +67,28 @@ class LabCatalogFilterTest {
         compose.onNodeWithText("Clear all filters").performScrollTo().performClick()
         compose.onNodeWithText("Category: All").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Status: All").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun legendAndFieldShowSpecificationSupportAndOfflineSampleSeparately() {
+        compose.setContent {
+            FIDOBridgeTheme(dynamicColor = false) { LabScreen() }
+        }
+
+        compose.onNodeWithText("Show catalog legend").performScrollTo()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
+            .performClick()
+        showResult("Catalog legend")
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
+        compose.onNodeWithText("Hide catalog legend").performScrollTo()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
+            .performClick()
+
+        compose.onNode(hasSetTextAction()).performScrollTo().performTextReplacement("Discoverable credentials")
+        showResult("rk")
+        compose.onNodeWithText("rk").performClick()
+        compose.onNodeWithText("Support status: Provider.", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Open CTAP 2.3 §6.4", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Offline base sample: true").performScrollTo().assertIsDisplayed()
     }
 
     private fun chooseStatus(current: String, choice: String) {

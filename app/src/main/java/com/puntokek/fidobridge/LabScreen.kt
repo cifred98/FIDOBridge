@@ -21,6 +21,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 
@@ -57,6 +60,7 @@ fun LabScreen() {
     var category by rememberSaveable { mutableStateOf("") }
     var changesOnly by rememberSaveable { mutableStateOf(false) }
     var statusKey by rememberSaveable { mutableStateOf("") }
+    var legendExpanded by rememberSaveable { mutableStateOf(false) }
     var panel by rememberSaveable { mutableStateOf("") }
     var draft by rememberSaveable(stateSaver = LabDraftSaver) { mutableStateOf<LabDraft?>(null) }
     val working = draft
@@ -144,6 +148,14 @@ fun LabScreen() {
                             TextButton(onClick = { clearFilters() }) { Text("Clear all filters") }
                         }
                     }
+                    TextButton(
+                        onClick = { legendExpanded = !legendExpanded },
+                        modifier = Modifier.semantics {
+                            stateDescription = if (legendExpanded) "Expanded" else "Collapsed"
+                        }
+                    ) {
+                        Text(if (legendExpanded) "Hide catalog legend" else "Show catalog legend")
+                    }
                     val resultCount = if (filter.isActive) "${results.shownCount} of ${fields.size}" else "${fields.size}"
                     Text(
                         "$resultCount fields · Common use cases first. Tap a row for details.",
@@ -152,6 +164,7 @@ fun LabScreen() {
                     )
                 }
             }
+            if (legendExpanded) item(key = "catalog-legend") { LabCatalogLegend() }
             if (results.sections.isEmpty()) {
                 item(key = "empty") {
                     Text(if (changesOnly && profile.changes.isEmpty()) "No sample overrides." else "No matching fields.")
@@ -167,7 +180,7 @@ fun LabScreen() {
                     OutlinedCard(Modifier.fillMaxWidth()) {
                         Column(
                             modifier = Modifier.fillMaxWidth()
-                                .clickable(onClickLabel = "Explain and edit ${field.key}", role = Role.Button) { panel = field.id }
+                                .clickable(onClickLabel = "Open details and edit offline sample", role = Role.Button) { panel = field.id }
                                 .padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
@@ -176,9 +189,18 @@ fun LabScreen() {
                                 Text("Info", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
                             }
                             Text(field.name, style = MaterialTheme.typography.bodyMedium)
-                            Text(field.status.label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                "Support status: ${field.status.label}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                if (field.group == LabGroup.CUSTOM) "Source: Custom offline field" else "Definition: ${field.reference}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                             if (override != null) {
-                                Text("Sample: ${field.example ?: "omitted"} → $override", color = MaterialTheme.colorScheme.primary)
+                                Text("Offline override: ${field.example ?: "omitted"} → $override", color = MaterialTheme.colorScheme.primary)
                             }
                         }
                     }
@@ -289,6 +311,18 @@ fun LabScreen() {
                     }
                 }, close = { panel = "" })
             }
+        }
+    }
+}
+
+@Composable
+private fun LabCatalogLegend() {
+    OutlinedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Catalog legend", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+            Text("Spec reference: The standard defines the field, not whether it works in a specific setup.")
+            Text("Support status: Describes the bridge’s implementation or who handles the field. Android or the selected password manager can make the final decision.")
+            Text("Offline sample: Base values, overrides and custom fields are examples. They never affect a sign-in.")
         }
     }
 }
@@ -563,14 +597,16 @@ private fun LabFieldDialog(
                 } else {
                     Text("${field.group.title} / ${field.key}", fontFamily = FontFamily.Monospace)
                     Text(field.description)
-                    Text("${field.status.label}: ${field.status.detail}", style = MaterialTheme.typography.bodySmall)
-                    if (field.group != LabGroup.CUSTOM) {
+                    Text("Support status: ${field.status.label}. ${field.status.detail}", style = MaterialTheme.typography.bodySmall)
+                    if (field.group == LabGroup.CUSTOM) {
+                        Text("Source: Custom offline field", style = MaterialTheme.typography.bodySmall)
+                    } else {
                         TextButton(onClick = {
                             linkFailed = runCatching { uriHandler.openUri(field.url) }.isFailure
                         }) { Text("Open ${field.reference} ↗") }
                         if (linkFailed) Text("No browser available.", color = MaterialTheme.colorScheme.error)
                     }
-                    Text("Base sample: ${field.example ?: "omitted"}")
+                    Text("Offline base sample: ${field.example ?: "omitted"}")
                     if (field.toggle) {
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf("true", "false", "omitted").forEach { choice ->
@@ -581,7 +617,7 @@ private fun LabFieldDialog(
                 }
                 OutlinedTextField(
                     value = value, onValueChange = { value = it.take(MAX_LAB_VALUE) },
-                    label = { Text("Sample value") }, singleLine = true,
+                    label = { Text("Offline sample value") }, singleLine = true,
                     isError = value.isNotEmpty() && !validLabText(value.trim())
                 )
                 Text("Local preview only. Use dummy data, never PINs, keys or account details.", style = MaterialTheme.typography.bodySmall)
