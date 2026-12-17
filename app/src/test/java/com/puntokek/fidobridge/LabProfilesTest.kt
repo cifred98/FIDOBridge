@@ -59,17 +59,56 @@ class LabProfilesTest {
     }
 
     @Test
-    fun clonesDoNotChangeTheOriginalAndResetOnlyClearsActiveProfile() {
+    fun duplicateEditsStayInDraftUntilSavedUnderANewName() {
         val base = LabBook().edit("OPTIONS:rk", "false")
-        val copy = base.create("Comparison", true).edit("OPTIONS:rk", "true")
+        val starting = requireNotNull(base.startDraft(duplicate = true))
+        assertEquals("false", starting.working.changes["OPTIONS:rk"])
+        val draft = starting.edit("OPTIONS:rk", "true")
         assertEquals("false", base.active.changes["OPTIONS:rk"])
+        assertEquals(1, base.profiles.size)
+        assertNull(base.saveDraft(draft, "sandbox"))
+        assertNull(base.saveDraft(draft, "   "))
+        val copy = requireNotNull(base.saveDraft(draft, "  Comparison  "))
+        assertEquals("Comparison", copy.active.name)
         assertEquals("true", copy.active.changes["OPTIONS:rk"])
         assertEquals(base.active, copy.select("Sandbox").active)
         assertTrue(copy.reset().active.changes.isEmpty())
         assertEquals(base.active, copy.reset().delete().active)
         assertEquals(base, base.delete())
-        assertEquals(base, base.create("sandbox", false))
-        assertEquals(base, base.create("", true))
+    }
+
+    @Test
+    fun restoredDraftKeepsEditsWithoutChangingSavedProfiles() {
+        val base = LabBook().edit("OPTIONS:rk", "false")
+        val draft = requireNotNull(base.startDraft(duplicate = true))
+            .edit("CUSTOM:note", "x=a=b")
+        val restored = LabDraft.restore(draft.entries())
+        assertEquals(draft, restored)
+        assertEquals(setOf("OPTIONS:rk"), base.active.changes.keys)
+        assertTrue(draft.reset().working.changes.isEmpty())
+        assertEquals("false", base.active.changes["OPTIONS:rk"])
+        assertNull(LabDraft.restore(emptyList()))
+        val empty = requireNotNull(base.startDraft(duplicate = false))
+        assertEquals(empty, LabDraft.restore(empty.entries()))
+    }
+
+    @Test
+    fun suggestionsAvoidCollisionsAndTheSaveGuardRejectsAFullBook() {
+        val base = LabBook().edit("OPTIONS:rk", "false")
+        val draft = requireNotNull(base.startDraft(duplicate = true))
+        assertEquals("Sandbox copy", base.suggestedName(draft))
+        val next = requireNotNull(base.saveDraft(draft, "sAndbox copy"))
+        assertEquals("Sandbox copy 2", next.suggestedName(draft))
+        assertNull(next.saveDraft(draft, "Sandbox copy"))
+        val full = LabBook(List(MAX_LAB_PROFILES) { LabProfile("Profile $it") })
+        assertNull(full.startDraft(duplicate = true))
+        assertNull(full.saveDraft(draft, "Unique"))
+
+        val longBook = LabBook(listOf(LabProfile("abc".repeat(12) + "\ud83d\ude0a".repeat(2))))
+        val suggestion = longBook.suggestedName(requireNotNull(longBook.startDraft(duplicate = true)))
+        assertTrue(longBook.canCreate(suggestion))
+        assertTrue(suggestion.endsWith(" copy"))
+        assertFalse(suggestion.substringBefore(" copy").last().isHighSurrogate())
     }
 
     @Test

@@ -50,6 +50,29 @@ internal data class LabProfile(
     }
 }
 
+/**
+ * A working copy. Its source is just a label; editing or restoring this object never
+ * mutates a saved profile. Only [LabBook.saveDraft] can insert a copy into the book.
+ */
+internal data class LabDraft(val sourceName: String?, val working: LabProfile) {
+    fun edit(id: String, value: String?) = copy(working = working.withValue(id, value))
+    fun reset() = copy(working = working.copy(changes = emptyMap()))
+
+    // Only the source and dummy sample values survive UI recreation. This is not a
+    // persisted profile and remains absent from the profile picker until saved.
+    fun entries() = listOf(sourceName.orEmpty()) + working.entries()
+
+    companion object {
+        fun restore(entries: List<String>): LabDraft? {
+            val source = entries.firstOrNull() ?: return null
+            return LabDraft(
+                source.ifEmpty { null },
+                LabProfile.restore(source.ifEmpty { "Draft" }, entries.drop(1).toSet())
+            )
+        }
+    }
+}
+
 internal data class LabBook(val profiles: List<LabProfile> = listOf(LabProfile())) {
     // The active profile comes first. Inactive profiles are immutable snapshots.
     val active get() = profiles.first()
@@ -62,9 +85,32 @@ internal data class LabBook(val profiles: List<LabProfile> = listOf(LabProfile()
     fun canCreate(name: String) = validLabText(name, MAX_PROFILE_NAME) &&
         profiles.size < MAX_LAB_PROFILES && profiles.none { it.name.equals(name, ignoreCase = true) }
 
-    fun create(name: String, duplicate: Boolean) = if (canCreate(name)) {
-        LabBook(listOf(if (duplicate) active.copy(name = name) else LabProfile(name)) + profiles)
-    } else this
+    fun startDraft(duplicate: Boolean): LabDraft? = if (profiles.size < MAX_LAB_PROFILES) {
+        if (duplicate) LabDraft(active.name, active.copy())
+        else LabDraft(null, LabProfile("Draft"))
+    } else null
+
+    fun suggestedName(draft: LabDraft): String {
+        val root = draft.sourceName ?: "New profile"
+        return (1..MAX_LAB_PROFILES + 1).firstNotNullOfOrNull { suffixNumber ->
+            val suffix = when {
+                draft.sourceName == null && suffixNumber == 1 -> ""
+                draft.sourceName == null -> " $suffixNumber"
+                suffixNumber == 1 -> " copy"
+                else -> " copy $suffixNumber"
+            }
+            val stem = root.take(MAX_PROFILE_NAME - suffix.length)
+                .let { if (it.lastOrNull()?.isHighSurrogate() == true) it.dropLast(1) else it }
+            (stem.trimEnd() + suffix).takeIf(::canCreate)
+        }.orEmpty()
+    }
+
+    /** Save under a unique name. No overwrite or automatic rename on collision. */
+    fun saveDraft(draft: LabDraft, rawName: String): LabBook? {
+        val name = rawName.trim()
+        if (!canCreate(name)) return null
+        return LabBook(listOf(draft.working.copy(name = name)) + profiles)
+    }
 
     fun edit(id: String, value: String?) = LabBook(listOf(active.withValue(id, value)) + profiles.drop(1))
     fun reset() = LabBook(listOf(LabProfile(active.name)) + profiles.drop(1))

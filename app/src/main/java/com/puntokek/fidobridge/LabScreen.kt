@@ -12,6 +12,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -22,6 +23,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 
 private const val LAB_PREFS = "fidobridge_offline_lab_v1"
+private val LabDraftSaver = listSaver<LabDraft?, String>(
+    save = { it?.entries().orEmpty() }, restore = { LabDraft.restore(it) }
+)
 
 private fun SharedPreferences.readLabBook(): LabBook {
     val profiles = (0 until getInt("count", 0).coerceIn(0, MAX_LAB_PROFILES)).mapNotNull { i ->
@@ -51,7 +55,9 @@ fun LabScreen() {
     var category by rememberSaveable { mutableStateOf("") }
     var changesOnly by rememberSaveable { mutableStateOf(false) }
     var panel by rememberSaveable { mutableStateOf("") }
-    val profile = book.active
+    var draft by rememberSaveable(stateSaver = LabDraftSaver) { mutableStateOf<LabDraft?>(null) }
+    val working = draft
+    val profile = working?.working ?: book.active
     val fields = remember(profile) { profile.fields() }
     val sections = remember(fields, query, category, changesOnly, profile) {
         val group = LabGroup.entries.firstOrNull { it.name == category }
@@ -70,7 +76,7 @@ fun LabScreen() {
         query = ""
     }
 
-    Box(Modifier.fillMaxSize()) {
+    LabLayout(working, save = { panel = "save-draft" }, discard = { panel = "discard-draft" }) {
         LazyColumn(
             state = list,
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
@@ -84,8 +90,10 @@ fun LabScreen() {
                         "Preview capabilities offline. Profiles never change Connect, your password manager or a live sign-in.",
                         style = MaterialTheme.typography.bodyMedium
                     )
-                    FilledTonalButton(onClick = { panel = "profiles" }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Profile: ${profile.name}  ·  Switch or create")
+                    if (working == null) {
+                        FilledTonalButton(onClick = { panel = "profiles" }, modifier = Modifier.fillMaxWidth()) {
+                            Text("Profile: ${profile.name}  ·  Switch or create")
+                        }
                     }
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
@@ -100,7 +108,7 @@ fun LabScreen() {
                         TextButton(onClick = { panel = "custom" }, enabled = profile.customKeys.size < MAX_CUSTOM_FIELDS) {
                             Text("Add custom field")
                         }
-                        TextButton(onClick = { panel = "reset" }, enabled = profile.changes.isNotEmpty()) { Text("Reset profile") }
+                        TextButton(onClick = { panel = "reset" }, enabled = profile.changes.isNotEmpty()) { Text(if (working == null) "Reset profile" else "Reset draft") }
                     }
                     if (changesOnly) {
                         profile.warnings().forEach {
@@ -136,7 +144,7 @@ fun LabScreen() {
             }
             if (sections.isEmpty()) {
                 item(key = "empty") {
-                    Text(if (changesOnly && profile.changes.isEmpty()) "This profile has no changes." else "No matching fields.")
+                    Text(if (changesOnly && profile.changes.isEmpty()) "No sample overrides." else "No matching fields.")
                     TextButton(onClick = { clearFilters() }) { Text("Show full catalog") }
                 }
             }
@@ -180,18 +188,60 @@ fun LabScreen() {
 
     when (panel) {
         "" -> Unit
-        "profiles" -> ProfilePicker(book, onSelect = { clearFilters(); save(it) },
-            onDelete = { panel = "delete" }, close = { panel = "" })
+        "profiles" -> ProfilePicker(
+            book, onSelect = { clearFilters(); save(it) },
+            onDraft = { duplicate ->
+                book.startDraft(duplicate)?.let {
+                    draft = it
+                    clearFilters()
+                    list.requestScrollToItem(0)
+                    panel = ""
+                }
+            },
+            onDelete = { panel = "delete" }, close = { panel = "" }
+        )
+        "save-draft" -> if (working != null) {
+            SaveDraftDialog(book, working, onSave = { next ->
+                draft = null
+                save(next)
+            }, close = { panel = "" })
+        }
+        "discard-draft" -> if (working != null) {
+            AlertDialog(
+                onDismissRequest = { panel = "" },
+                title = { Text("Discard unsaved draft?") },
+                text = { Text("The draft will be removed. Saved profiles will not change.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        draft = null
+                        clearFilters()
+                        list.requestScrollToItem(0)
+                        panel = ""
+                    }) { Text("Discard draft") }
+                },
+                dismissButton = { TextButton(onClick = { panel = "" }) { Text("Keep editing") } }
+            )
+        }
         "delete", "reset" -> {
             val deleting = panel == "delete"
             AlertDialog(
                 onDismissRequest = { panel = "" },
                 title = { Text(if (deleting) "Delete profile?" else "Reset sample values?") },
-                text = { Text("All changes in “${profile.name}” will be lost. Other profiles are unaffected.") },
+                text = {
+                    Text(
+                        if (working != null) "Clear sample overrides in this draft only. Saved profiles will not change."
+                        else "All changes in “${profile.name}” will be lost. Other profiles are unaffected."
+                    )
+                },
                 confirmButton = {
                     TextButton(onClick = {
                         clearFilters()
-                        save(if (deleting) book.delete() else book.reset())
+                        if (working != null) {
+                            draft = working.reset()
+                            panel = ""
+                        } else {
+                            save(if (deleting) book.delete() else book.reset())
+                        }
                     }) { Text(if (deleting) "Delete" else "Reset") }
                 },
                 dismissButton = { TextButton(onClick = { panel = "" }) { Text("Cancel") } }
@@ -200,14 +250,19 @@ fun LabScreen() {
         else -> {
             val field = fields.firstOrNull { it.id == panel }
             if (panel == "custom" || field != null) {
-                LabFieldDialog(field, profile, onChange = { id, value ->
+                LabFieldDialog(field, profile, inDraft = working != null, onChange = { id, value ->
                     if (panel == "custom") {
                         clearFilters()
                         category = LabGroup.CUSTOM.name
                     } else if (field?.group == LabGroup.CUSTOM && value == null && profile.customKeys.size == 1) {
                         category = ""
                     }
-                    save(book.edit(id, value))
+                    if (working != null) {
+                        draft = working.edit(id, value)
+                        panel = ""
+                    } else {
+                        save(book.edit(id, value))
+                    }
                 }, close = { panel = "" })
             }
         }
@@ -215,28 +270,25 @@ fun LabScreen() {
 }
 
 @Composable
-private fun ProfilePicker(book: LabBook, onSelect: (LabBook) -> Unit, onDelete: () -> Unit, close: () -> Unit) {
-    var name by rememberSaveable { mutableStateOf("") }
-    val trimmed = name.trim()
-    val canAdd = book.canCreate(trimmed)
+private fun ProfilePicker(
+    book: LabBook,
+    onSelect: (LabBook) -> Unit,
+    onDraft: (duplicate: Boolean) -> Unit,
+    onDelete: () -> Unit,
+    close: () -> Unit
+) {
     AlertDialog(
         onDismissRequest = close,
         title = { Text("Offline profiles") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Changes are saved on this device.")
+                Text("Select a saved profile or edit an unsaved draft.")
                 if (book.profiles.size < MAX_LAB_PROFILES) {
-                    OutlinedTextField(
-                        value = name, onValueChange = { name = it.take(MAX_PROFILE_NAME) },
-                        label = { Text("New profile name") }, singleLine = true,
-                        isError = name.isNotEmpty() && !canAdd
-                    )
-                    if (name.isNotEmpty() && !canAdd) {
-                        Text("Choose a unique, non-empty name.", color = MaterialTheme.colorScheme.error)
+                    FilledTonalButton(modifier = Modifier.fillMaxWidth(), onClick = { onDraft(true) }) {
+                        Text("Duplicate current as draft")
                     }
-                    Row(Modifier.horizontalScroll(rememberScrollState())) {
-                        TextButton(enabled = canAdd, onClick = { onSelect(book.create(trimmed, false)) }) { Text("Create empty") }
-                        TextButton(enabled = canAdd, onClick = { onSelect(book.create(trimmed, true)) }) { Text("Copy current") }
+                    OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { onDraft(false) }) {
+                        Text("Start an empty draft")
                     }
                 } else {
                     Text("Delete a profile before creating another.")
@@ -257,9 +309,72 @@ private fun ProfilePicker(book: LabBook, onSelect: (LabBook) -> Unit, onDelete: 
 }
 
 @Composable
+private fun LabLayout(
+    draft: LabDraft?,
+    save: () -> Unit,
+    discard: () -> Unit,
+    content: @Composable BoxScope.() -> Unit
+) {
+    Column(Modifier.fillMaxSize()) {
+        if (draft != null) DraftBar(draft, save, discard)
+        Box(Modifier.weight(1f).fillMaxWidth(), content = content)
+    }
+}
+
+@Composable
+private fun DraftBar(draft: LabDraft, save: () -> Unit, discard: () -> Unit) {
+    Surface(Modifier.fillMaxWidth(), tonalElevation = 4.dp) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+            Text("Unsaved draft", style = MaterialTheme.typography.titleSmall)
+            val source = draft.sourceName
+            Text(
+                if (source == null) "New profile · ${draft.working.changes.size} overrides"
+                else "Copy of “$source” · ${draft.working.changes.size} overrides",
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = save) { Text("Save as new profile") }
+                TextButton(onClick = discard) { Text("Discard") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SaveDraftDialog(book: LabBook, draft: LabDraft, onSave: (LabBook) -> Unit, close: () -> Unit) {
+    var name by rememberSaveable { mutableStateOf(book.suggestedName(draft)) }
+    val canSave = book.canCreate(name.trim())
+    val full = book.profiles.size >= MAX_LAB_PROFILES
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("Name this new profile") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("This creates a separate profile on this device. Existing profiles are not replaced.")
+                OutlinedTextField(
+                    value = name, onValueChange = { name = it.take(MAX_PROFILE_NAME) },
+                    label = { Text("Profile name") }, singleLine = true, isError = !canSave,
+                    supportingText = {
+                        if (full) Text("The saved profile limit has been reached.")
+                        else if (!canSave) Text("Enter a new, non-empty name.")
+                    }
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = canSave, onClick = { book.saveDraft(draft, name)?.let(onSave) }) {
+                Text("Save profile")
+            }
+        },
+        dismissButton = { TextButton(onClick = close) { Text("Keep editing") } }
+    )
+}
+
+@Composable
 private fun LabFieldDialog(
     field: LabField?,
     profile: LabProfile,
+    inDraft: Boolean,
     onChange: (String, String?) -> Unit,
     close: () -> Unit
 ) {
@@ -315,7 +430,7 @@ private fun LabFieldDialog(
         },
         confirmButton = {
             TextButton(enabled = canSave, onClick = { onChange(field?.id ?: customLabField(key).id, value.trim()) }) {
-                Text("Save sample")
+                Text(if (inDraft) "Apply to draft" else "Save sample")
             }
         },
         dismissButton = { TextButton(onClick = close) { Text("Cancel") } }
