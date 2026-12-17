@@ -1,8 +1,9 @@
 package com.puntokek.fidobridge.transport.cable
 
 import android.content.Context
-import android.util.Log
 import com.puntokek.fidobridge.FidoBridgeApplication
+import com.puntokek.fidobridge.debug.DebugLog
+import com.puntokek.fidobridge.debug.SessionEvent
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,8 +22,6 @@ import kotlinx.coroutines.flow.asStateFlow
  * This is a singleton accessed via [FidoBridgeApplication].
  */
 object CableTransportService {
-
-    private const val TAG = "CableTransport"
 
     private lateinit var appContext: Context
 
@@ -47,7 +46,7 @@ object CableTransportService {
     fun startSessionFromQr(qrContent: String): Boolean {
         val qrCode = CableQrCode.parse(qrContent)
         if (qrCode == null) {
-            Log.w(TAG, "Failed to parse caBLE QR code")
+            DebugLog.record(SessionEvent.QR_INVALID)
             _status.value = "Invalid QR code"
             return false
         }
@@ -83,8 +82,8 @@ object CableTransportService {
                 _status.value = "Session ended"
                 _currentSession.value = null
             } catch (e: Exception) {
-                Log.e(TAG, "caBLE session failed", e)
-                _status.value = "Error: ${e.message}"
+                DebugLog.record(SessionEvent.HYBRID_FAILED)
+                _status.value = "Error: session failed"
                 _currentSession.value = null
             }
         }

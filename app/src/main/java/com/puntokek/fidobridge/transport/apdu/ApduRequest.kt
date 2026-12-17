@@ -1,7 +1,5 @@
 package com.puntokek.fidobridge.transport.apdu
 
-import com.puntokek.fidobridge.util.toHex
-
 @OptIn(ExperimentalUnsignedTypes::class)
 data class ApduRequest(
     val cla: UByte,
@@ -11,18 +9,7 @@ data class ApduRequest(
     val data: UByteArray,
     val le: UShort
 ) {
-    override fun toString(): String {
-        var ret = "Apdu(CLA=%02x, INS=%02x, P1=%02x, P2=%02x".format(
-            cla.toInt(), ins.toInt(), p1.toInt(), p2.toInt()
-        )
-        if (data.isNotEmpty()) {
-            ret += ", Lc=%d, data=%s".format(data.size, data.toByteArray().toHex())
-        } else {
-            ret += ", Lc=0"
-        }
-        ret += ", Le=%d)".format(le.toInt())
-        return ret
-    }
+    override fun toString(): String = "ApduRequest(redacted)"
 
     companion object {
         fun parse(apdu: UByteArray): ApduRequest {

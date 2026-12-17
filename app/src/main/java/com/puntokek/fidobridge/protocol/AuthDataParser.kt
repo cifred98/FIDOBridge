@@ -2,7 +2,6 @@ package com.puntokek.fidobridge.protocol
 
 import com.puntokek.fidobridge.protocol.cbor.CborValue
 import com.puntokek.fidobridge.protocol.cbor.fromCborToEnd
-import com.puntokek.fidobridge.util.toHex
 import java.nio.ByteBuffer
 
 /**
@@ -27,22 +26,16 @@ data class ParsedAuthData(
         if (ed) append("ED") else append("--")
     }
 
-    override fun toString(): String = buildString {
-        append("rpIdHash=${rpIdHash.toHex().take(16)}... ")
-        append("flags=[${flagsString()}] ")
-        append("signCount=$signCount")
-        if (attestedCredData != null) {
-            append(" aaguid=${attestedCredData.aaguid.toHex()}")
-            append(" credId(${attestedCredData.credentialId.size}B)")
-        }
-    }
+    override fun toString(): String = "ParsedAuthData(redacted)"
 }
 
 data class AttestedCredData(
     val aaguid: ByteArray,
     val credentialId: ByteArray,
     val cosePublicKey: CborValue?
-)
+) {
+    override fun toString(): String = "AttestedCredData(redacted)"
+}
 
 /**
  * Parser for authenticatorData byte arrays.
@@ -86,35 +79,6 @@ object AuthDataParser {
             attestedCredData = attestedCredData,
             rawBytes = authData
         )
-    }
-
-    /**
-     * Patch the flags byte in authenticatorData at offset 32.
-     * Returns a copy with modified flags.
-     */
-    fun patchFlags(authData: ByteArray, up: Boolean? = null, uv: Boolean? = null,
-                   be: Boolean? = null, bs: Boolean? = null): ByteArray {
-        if (authData.size < MIN_AUTH_DATA_LENGTH) return authData
-        val patched = authData.copyOf()
-        var flags = patched[32].toInt()
-        if (up != null) {
-            flags = if (up) flags or AuthDataFlags.UP.toInt()
-            else flags and AuthDataFlags.UP.toInt().inv()
-        }
-        if (uv != null) {
-            flags = if (uv) flags or AuthDataFlags.UV.toInt()
-            else flags and AuthDataFlags.UV.toInt().inv()
-        }
-        if (be != null) {
-            flags = if (be) flags or AuthDataFlags.BE.toInt()
-            else flags and AuthDataFlags.BE.toInt().inv()
-        }
-        if (bs != null) {
-            flags = if (bs) flags or AuthDataFlags.BS.toInt()
-            else flags and AuthDataFlags.BS.toInt().inv()
-        }
-        patched[32] = flags.toByte()
-        return patched
     }
 
     /**

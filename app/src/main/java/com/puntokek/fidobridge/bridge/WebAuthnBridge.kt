@@ -1,21 +1,19 @@
 package com.puntokek.fidobridge.bridge
 
-import android.util.Log
 import com.puntokek.fidobridge.crypto.AttestationKey
 import com.puntokek.fidobridge.protocol.*
 import com.puntokek.fidobridge.protocol.cbor.*
 import com.puntokek.fidobridge.settings.AuthenticatorOptions
-import com.puntokek.fidobridge.settings.RpIdOverrideRepository
 import com.puntokek.fidobridge.util.base64url
 import com.puntokek.fidobridge.util.decodeBase64url
 import org.json.JSONArray
 import org.json.JSONObject
 
-private const val TAG = "WebAuthnBridge"
-
 @OptIn(ExperimentalUnsignedTypes::class)
 object WebAuthnBridge {
 
+    // Ignore pre-Lab verification preferences without deleting stored settings.
+    private const val REQUIRED_VERIFICATION = "required"
     private val DUMMY_CHALLENGE = ByteArray(32) { 0x00 }.base64url()
 
     /**
@@ -37,10 +35,6 @@ object WebAuthnBridge {
         val options = params.getOptional(MakeCredentialParam.OPTIONS)
         val requestedRk = options?.getOptional("rk")?.unbox<Boolean>() == true
 
-        // Apply per-rpId userVerification override
-        val override = RpIdOverrideRepository.getOverride(rpId)
-        val userVerification = override?.userVerification ?: "required"
-
         val json = JSONObject().apply {
             put("rp", JSONObject().apply {
                 put("id", rpId)
@@ -57,7 +51,7 @@ object WebAuthnBridge {
             put("attestation", "none")
             put("authenticatorSelection", JSONObject().apply {
                 put("residentKey", if (requestedRk) "required" else "preferred")
-                put("userVerification", userVerification)
+                put("userVerification", REQUIRED_VERIFICATION)
             })
 
             val excludeList = params.getOptional(MakeCredentialParam.EXCLUDE_LIST)
@@ -66,7 +60,6 @@ object WebAuthnBridge {
             }
         }
 
-        Log.i(TAG, "buildCreateRequestJson: rpId=$rpId user=$userName rk=$requestedRk uv=$userVerification")
         return json.toString()
     }
 
@@ -76,15 +69,11 @@ object WebAuthnBridge {
     fun buildGetRequestJson(params: CborValue): String {
         val rpId = params.getRequired(GetAssertionParam.RP_ID).unbox<String>()
 
-        // Apply per-rpId userVerification override
-        val override = RpIdOverrideRepository.getOverride(rpId)
-        val userVerification = override?.userVerification ?: "required"
-
         val json = JSONObject().apply {
             put("challenge", DUMMY_CHALLENGE)
             put("rpId", rpId)
             put("timeout", 60000)
-            put("userVerification", userVerification)
+            put("userVerification", REQUIRED_VERIFICATION)
 
             val allowList = params.getOptional(GetAssertionParam.ALLOW_LIST)
             if (allowList != null) {
@@ -92,7 +81,6 @@ object WebAuthnBridge {
             }
         }
 
-        Log.i(TAG, "buildGetRequestJson: rpId=$rpId uv=$userVerification")
         return json.toString()
     }
 
@@ -114,9 +102,9 @@ object WebAuthnBridge {
     /**
      * Parse a WebAuthn registration response and build CTAP2 MakeCredential
      * response bytes (status byte + CBOR) with packed attestation.
-     * Patches AAGUID in authData and applies flag overrides before re-signing.
+     * Retain the bridge attestation identity but preserve the provider’s flags.
      */
-    fun parseCreateResponse(responseJson: String, clientDataHash: ByteArray, rpId: String): ByteArray {
+    fun parseCreateResponse(responseJson: String, clientDataHash: ByteArray): ByteArray {
         val json = JSONObject(responseJson)
         val response = json.getJSONObject("response")
         val attestationObjectBytes = response.getString("attestationObject").decodeBase64url()
@@ -130,21 +118,6 @@ object WebAuthnBridge {
         // Patch AAGUID in attested credential data to match our configured AAGUID
         val mat = AttestationKey.getMaterial()
         authData = AuthDataParser.patchAaguid(authData, mat.aaguid)
-
-        // Apply per-rpId flag overrides (UP/UV only — safe because we re-sign)
-        val override = RpIdOverrideRepository.getOverride(rpId)
-        if (override != null) {
-            authData = AuthDataParser.patchFlags(authData, up = override.overrideUp, uv = override.overrideUv)
-            Log.i(TAG, "Applied flag overrides for rpId=$rpId: up=${override.overrideUp} uv=${override.overrideUv}")
-        }
-
-        // Apply global BE/BS flag overrides
-        val overrideBe = AuthenticatorOptions.overrideBackupEligible.value
-        val overrideBs = AuthenticatorOptions.overrideBackupState.value
-        if (overrideBe != null || overrideBs != null) {
-            authData = AuthDataParser.patchFlags(authData, be = overrideBe, bs = overrideBs)
-            Log.i(TAG, "Applied BE/BS overrides: be=$overrideBe bs=$overrideBs")
-        }
 
         // Build attestation based on configured format
         val fmt = AuthenticatorOptions.attestationFormat.value
@@ -172,7 +145,6 @@ object WebAuthnBridge {
             ))
         }
 
-        Log.i(TAG, "parseCreateResponse: fmt=$fmt authDataLen=${authData.size}")
         return ctapResponse.toCtap2SuccessResponse()
     }
 
@@ -186,18 +158,12 @@ object WebAuthnBridge {
             ?: error("Failed to decode rawId")
         val response = json.getJSONObject("response")
 
-        var authenticatorData = response.getString("authenticatorData").decodeBase64url()
+        val authenticatorData = response.getString("authenticatorData").decodeBase64url()
             ?: error("Failed to decode authenticatorData")
         val signature = response.getString("signature").decodeBase64url()
             ?: error("Failed to decode signature")
 
-        // Apply global BE/BS flag overrides
-        val overrideBe = AuthenticatorOptions.overrideBackupEligible.value
-        val overrideBs = AuthenticatorOptions.overrideBackupState.value
-        if (overrideBe != null || overrideBs != null) {
-            authenticatorData = AuthDataParser.patchFlags(authenticatorData, be = overrideBe, bs = overrideBs)
-        }
-
+        // Return signed authenticator data unchanged, even after an upgrade.
         val responseMap = mutableMapOf<Long, CborValue>(
             GetAssertionResponse.CREDENTIAL to CborTextStringMap(mapOf(
                 "type" to CborTextString("public-key"),
@@ -216,8 +182,6 @@ object WebAuthnBridge {
             }
         }
 
-        Log.i(TAG, "parseGetResponse: credId=${credentialId.base64url()} " +
-                "authDataLen=${authenticatorData.size} sigLen=${signature.size}")
         return CborLongMap(responseMap).toCtap2SuccessResponse()
     }
 

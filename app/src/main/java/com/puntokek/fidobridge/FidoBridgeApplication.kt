@@ -1,7 +1,6 @@
 package com.puntokek.fidobridge
 
 import android.app.Application
-import android.util.Log
 import com.puntokek.fidobridge.bridge.PendingCredentialOperation
 import com.puntokek.fidobridge.crypto.AttestationKey
 import com.puntokek.fidobridge.crypto.mds.MdsRepository
@@ -14,8 +13,6 @@ import com.puntokek.fidobridge.transport.cable.CableTransportService
 class FidoBridgeApplication : Application() {
 
     companion object {
-        private const val TAG = "FidoBridgeApp"
-
         lateinit var commandRouter: Ctap2CommandRouter
             private set
 
@@ -26,14 +23,12 @@ class FidoBridgeApplication : Application() {
         fun setPendingOperation(op: PendingCredentialOperation) {
             pendingOperation?.deferred?.cancel()
             pendingOperation = op
-            Log.i(TAG, "setPendingOperation: type=${op.type} origin=${op.origin} id=${op.operationId}")
         }
 
         @Synchronized
         fun consumePendingOperation(): PendingCredentialOperation? {
             val op = pendingOperation
             pendingOperation = null
-            Log.i(TAG, "consumePendingOperation: ${op?.type ?: "null"}")
             return op
         }
 
@@ -41,7 +36,6 @@ class FidoBridgeApplication : Application() {
         fun cancelPendingOperation() {
             pendingOperation?.deferred?.cancel()
             pendingOperation = null
-            Log.i(TAG, "cancelPendingOperation")
         }
     }
 
@@ -54,6 +48,5 @@ class FidoBridgeApplication : Application() {
         AttestationKey.init(this)
         CableTransportService.init(this)
         commandRouter = Ctap2CommandRouter()
-        Log.i(TAG, "FidoBridgeApplication initialized")
     }
 }

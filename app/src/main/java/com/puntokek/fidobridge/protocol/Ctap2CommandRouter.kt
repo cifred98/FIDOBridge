@@ -1,14 +1,13 @@
 package com.puntokek.fidobridge.protocol
 
-import android.util.Log
 import com.puntokek.fidobridge.bridge.PendingCredentialOperation
 import com.puntokek.fidobridge.bridge.WebAuthnBridge
+import com.puntokek.fidobridge.debug.DebugLog
+import com.puntokek.fidobridge.debug.SessionEvent
 import com.puntokek.fidobridge.protocol.cbor.*
 import com.puntokek.fidobridge.transport.apdu.ApduResponse
-import kotlinx.coroutines.CompletableDeferred
 import java.io.InputStream
-
-private const val TAG = "Ctap2CommandRouter"
+import kotlinx.coroutines.CompletableDeferred
 
 /**
  * Routes incoming CTAP2 commands to the appropriate handler.
@@ -20,42 +19,45 @@ class Ctap2CommandRouter {
 
     /**
      * Process a CTAP2 command.
+     * @param transport Actual entry point, or null when the caller has no transport information.
      * @param rawCommand the CTAP2 command byte
      * @param data the CBOR payload stream (without the command byte)
      */
-    fun processCommand(rawCommand: UByte, data: InputStream): CtapResult {
+    fun processCommand(
+        rawCommand: UByte,
+        data: InputStream,
+        transport: LiveTransport? = null
+    ): CtapResult {
         val command = Ctap2Command.fromByte(rawCommand.toByte())
-        val cmdName = command?.name ?: "0x${rawCommand.toString(16)}"
-        Log.i(TAG, "processCommand: $cmdName (0x${rawCommand.toString(16)})")
 
         return try {
             if (command == null) {
-                Log.w(TAG, "Unknown command 0x${rawCommand.toString(16)}")
+                DebugLog.record(SessionEvent.UNSUPPORTED)
                 return ctap2ErrorResponse(Ctap2StatusCode.INVALID_COMMAND)
             }
             when (command) {
-                Ctap2Command.GET_INFO -> handleGetInfo()
+                Ctap2Command.GET_INFO -> handleGetInfo(transport)
                 Ctap2Command.MAKE_CREDENTIAL -> handleMakeCredential(data)
                 Ctap2Command.GET_ASSERTION -> handleGetAssertion(data)
                 else -> {
-                    Log.w(TAG, "$cmdName not implemented")
+                    DebugLog.record(SessionEvent.UNSUPPORTED)
                     ctap2ErrorResponse(Ctap2StatusCode.INVALID_COMMAND)
                 }
             }
         } catch (e: Ctap2Error) {
-            Log.w(TAG, "CTAP2 error: ${e.status.name} (0x${e.status.code.toString(16)})")
+            DebugLog.record(SessionEvent.INVALID)
             ctap2ErrorResponse(e.status)
         } catch (e: Exception) {
-            Log.e(TAG, "Unexpected error", e)
+            DebugLog.record(SessionEvent.INVALID)
             ctap2ErrorResponse(Ctap2StatusCode.OTHER)
         }
     }
 
     // ── Command handlers ─────────────────────────────────────────────────
 
-    private fun handleGetInfo(): CtapResult {
-        val responseBytes = Ctap2Authenticator.handleGetInfo().toCtap2SuccessResponse()
-        Log.i(TAG, "GetInfo: ${responseBytes.size} bytes")
+    private fun handleGetInfo(transport: LiveTransport?): CtapResult {
+        val responseBytes = Ctap2Authenticator.handleGetInfo(transport).toCtap2SuccessResponse()
+        DebugLog.record(SessionEvent.GET_INFO)
         return CtapResult.Immediate(ApduResponse(ApduResponse.SW_NO_ERROR, responseBytes))
     }
 
@@ -69,14 +71,13 @@ class Ctap2CommandRouter {
         val requestJson = WebAuthnBridge.buildCreateRequestJson(params)
         val origin = "https://$rpId"
 
-        Log.i(TAG, "MakeCredential: rpId=$rpId → delegating to CredentialManager")
+        DebugLog.record(SessionEvent.CREATE)
 
         return CtapResult.Async(PendingCredentialOperation(
             type = PendingCredentialOperation.Type.CREATE,
             requestJson = requestJson,
             clientDataHash = clientDataHash,
             origin = origin,
-            rpId = rpId,
             deferred = CompletableDeferred()
         ))
     }
@@ -91,14 +92,13 @@ class Ctap2CommandRouter {
         val requestJson = WebAuthnBridge.buildGetRequestJson(params)
         val origin = "https://$rpId"
 
-        Log.i(TAG, "GetAssertion: rpId=$rpId → delegating to CredentialManager")
+        DebugLog.record(SessionEvent.GET)
 
         return CtapResult.Async(PendingCredentialOperation(
             type = PendingCredentialOperation.Type.GET,
             requestJson = requestJson,
             clientDataHash = clientDataHash,
             origin = origin,
-            rpId = rpId,
             deferred = CompletableDeferred()
         ))
     }

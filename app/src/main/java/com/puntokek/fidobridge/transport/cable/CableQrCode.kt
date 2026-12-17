@@ -1,9 +1,6 @@
 package com.puntokek.fidobridge.transport.cable
 
-import android.util.Log
 import com.puntokek.fidobridge.protocol.cbor.*
-
-private const val TAG = "CableQrCode"
 
 /**
  * Parsed representation of a FIDO2 caBLE QR code.
@@ -30,6 +27,8 @@ data class CableQrCode(
     /** Client's current time as epoch seconds (for clock skew detection) */
     val currentTime: Long?
 ) {
+    override fun toString(): String = "CableQrCode(redacted)"
+
     companion object {
         /**
          * Parse a FIDO2 caBLE QR code from its raw URI string.
@@ -40,16 +39,13 @@ data class CableQrCode(
         @OptIn(ExperimentalUnsignedTypes::class)
         fun parse(uri: String): CableQrCode? {
             if (!uri.startsWith(CableConstants.QR_URI_PREFIX, ignoreCase = true)) {
-                Log.w(TAG, "QR code does not start with FIDO:/ prefix: ${uri.take(10)}")
                 return null
             }
 
             val digitString = uri.substring(CableConstants.QR_URI_PREFIX.length)
             val cborBytes = decodeDigits(digitString) ?: run {
-                Log.w(TAG, "Failed to decode digit string (${digitString.length} digits)")
                 return null
             }
-            Log.d(TAG, "Decoded ${digitString.length} digits → ${cborBytes.size} bytes")
 
             return parseCbor(cborBytes)
         }
@@ -106,7 +102,6 @@ data class CableQrCode(
                 }
                 result.toByteArray()
             } catch (e: Exception) {
-                Log.w(TAG, "Failed to decode digit-encoded QR data", e)
                 null
             }
         }
@@ -117,12 +112,10 @@ data class CableQrCode(
         @OptIn(ExperimentalUnsignedTypes::class)
         private fun parseCbor(bytes: ByteArray): CableQrCode? {
             val cbor = fromCborToEnd(bytes) ?: run {
-                Log.w(TAG, "Failed to parse CBOR from QR payload (${bytes.size} bytes)")
                 return null
             }
 
             if (cbor !is CborLongMap) {
-                Log.w(TAG, "QR CBOR is not a long-keyed map")
                 return null
             }
 
@@ -131,14 +124,12 @@ data class CableQrCode(
             // Key 0: public key (33 bytes compressed P-256)
             val publicKeyValue = map[CableConstants.QR_KEY_PUBLIC_KEY]
             if (publicKeyValue !is CborByteString || publicKeyValue.value.size != 33) {
-                Log.w(TAG, "Missing or invalid public key in QR CBOR")
                 return null
             }
 
             // Key 1: QR secret (16 bytes)
             val secretValue = map[CableConstants.QR_KEY_QR_SECRET]
             if (secretValue !is CborByteString || secretValue.value.size != 16) {
-                Log.w(TAG, "Missing or invalid QR secret in QR CBOR")
                 return null
             }
 
@@ -147,8 +138,6 @@ data class CableQrCode(
 
             // Key 3: current time (optional)
             val currentTime = (map[CableConstants.QR_KEY_CURRENT_TIME] as? CborLong)?.value
-
-            Log.i(TAG, "Parsed QR code: pubKey=${publicKeyValue.value.size}B secret=${secretValue.value.size}B domains=$numDomains")
 
             return CableQrCode(
                 peerPublicKey = publicKeyValue.value,

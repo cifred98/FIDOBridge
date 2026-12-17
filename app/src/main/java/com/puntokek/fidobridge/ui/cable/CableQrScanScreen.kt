@@ -1,8 +1,9 @@
 package com.puntokek.fidobridge.ui.cable
 
 import android.Manifest
-import android.content.pm.PackageManager
-import android.util.Log
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
@@ -11,271 +12,284 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import com.puntokek.fidobridge.transport.cable.CableTransportService
-import java.util.concurrent.Executors
+import com.puntokek.fidobridge.ui.connect.*
 
-/**
- * Screen for scanning a FIDO2 caBLE QR code to initiate a hybrid transport session.
- * Uses CameraX for preview and ML Kit for barcode detection.
- */
 @Composable
-fun CableQrScanScreen(modifier: Modifier = Modifier) {
+internal fun CableQrScanScreen(onBack: () -> Unit) {
     val context = LocalContext.current
-    val cableStatus by CableTransportService.status.collectAsState()
-    var hasCameraPermission by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-                    PackageManager.PERMISSION_GRANTED
-        )
-    }
-    var hasBlePermission by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_ADVERTISE) ==
-                    PackageManager.PERMISSION_GRANTED
-        )
-    }
-    var manualInput by remember { mutableStateOf("") }
-    var showManualInput by remember { mutableStateOf(false) }
-    var lastScannedCode by remember { mutableStateOf<String?>(null) }
-    var scanEnabled by remember { mutableStateOf(true) }
-
+    val currentSession by CableTransportService.currentSession.collectAsState()
+    val status by CableTransportService.status.collectAsState()
+    var device by rememberReadiness()
+    var manual by rememberSaveable { mutableStateOf(!device.hasCamera) }
+    var requested by rememberSaveable { mutableStateOf(currentSession != null) }
+    var problem by remember { mutableStateOf<String?>(null) }
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { results ->
-        hasCameraPermission = results[Manifest.permission.CAMERA] == true
-        hasBlePermission = results[Manifest.permission.BLUETOOTH_ADVERTISE] == true
+    ) {
+        // Partial grants and previously granted permissions may not all appear in the result.
+        device = context.readReadiness()
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text(
-            text = "caBLE / Hybrid Transport",
-            style = MaterialTheme.typography.headlineSmall
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = "Scan a FIDO2 QR code displayed by a browser or client to start " +
-                    "a caBLE session over Bluetooth.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(modifier = Modifier.height(16.dp))
+    fun open(intent: Intent) {
+        if (!context.openSettings(intent)) problem = "Open Android Settings to check access, then try again."
+    }
 
-        // Status indicator
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceVariant
-            )
+    fun start(code: String) {
+        // A radio may have been switched off while the camera was running.
+        device = context.readReadiness()
+        if (device.qr(manual) != QrReadiness.READY || requested ||
+            CableTransportService.currentSession.value != null
+        ) return
+        if (!code.startsWith("FIDO:/", ignoreCase = true) ||
+            !CableTransportService.startSessionFromQr(code)
         ) {
-            Row(
-                modifier = Modifier.padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Status: ",
-                    style = MaterialTheme.typography.labelLarge
-                )
-                Text(
-                    text = cableStatus,
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        if (hasCameraPermission) {
-            if (scanEnabled) {
-                // Camera preview with QR scanning
-                QrScannerView(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(300.dp),
-                    onQrCodeScanned = { code ->
-                        if (scanEnabled) {
-                            scanEnabled = false
-                            lastScannedCode = code
-                            CableTransportService.startSessionFromQr(code)
-                        }
-                    }
-                )
-            } else {
-                // Show last scanned code and option to re-scan
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer
-                    )
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = "QR Code Detected",
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = lastScannedCode?.take(60)?.plus("...") ?: "",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = {
-                        scanEnabled = true
-                        lastScannedCode = null
-                    }) {
-                        Text("Scan Again")
-                    }
-                    OutlinedButton(onClick = { CableTransportService.cancelSession() }) {
-                        Text("Cancel Session")
-                    }
-                }
-            }
+            problem = "This isn’t a valid FIDO passkey code. Request a new code in your browser."
         } else {
-            Button(onClick = {
-                permissionLauncher.launch(arrayOf(
-                    Manifest.permission.CAMERA,
-                    Manifest.permission.BLUETOOTH_ADVERTISE
-                ))
-            }) {
-                Text("Grant Camera & Bluetooth Permissions")
+            requested = true
+        }
+    }
+
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Column(
+            modifier = Modifier.widthIn(max = 600.dp).fillMaxWidth()
+                .verticalScroll(rememberScrollState()).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            TextButton(onClick = onBack) { Text("Back to Connect") }
+            Text("Browser QR", style = MaterialTheme.typography.headlineMedium,
+                modifier = Modifier.semantics { heading() })
+            if (currentSession != null || requested) {
+                val active = currentSession != null
+                Text(
+                    if (active) sessionMessage(status)
+                    else "Session ended. Check your browser for the result or request a fresh code.",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+                if (active) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Text("Keep both devices nearby. Approve only the request you started.")
+                    OutlinedButton(onClick = {
+                        CableTransportService.cancelSession()
+                        onBack()
+                    }) { Text("Cancel session") }
+                } else {
+                    Button(onClick = {
+                        device = context.readReadiness()
+                        requested = false
+                    }) { Text(if (manual) "Enter another code" else "Scan again") }
+                }
+                return@Column
             }
-        }
 
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Toggle manual input
-        TextButton(onClick = { showManualInput = !showManualInput }) {
-            Text(if (showManualInput) "Hide manual input" else "Enter QR code manually")
-        }
-
-        if (showManualInput) {
-            Spacer(modifier = Modifier.height(8.dp))
-            OutlinedTextField(
-                value = manualInput,
-                onValueChange = { manualInput = it },
-                label = { Text("QR code content") },
-                placeholder = { Text("FIDO:/...") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = {
-                        CableTransportService.startSessionFromQr(manualInput)
-                        scanEnabled = false
-                        lastScannedCode = manualInput
-                    },
-                    enabled = manualInput.isNotBlank()
-                ) {
-                    Text("Start Session")
+            val issue = problem
+            if (issue != null) {
+                Text(issue, color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                Button(onClick = {
+                    device = context.readReadiness()
+                    problem = null
+                }) { Text("Try again") }
+            } else when (device.qr(manual)) {
+                QrReadiness.NO_BLUETOOTH -> Text("QR sign-in needs Bluetooth Low Energy on this phone.")
+                QrReadiness.NO_CAMERA -> Text("No supported camera found. Enter a test code instead.")
+                QrReadiness.NEEDS_PERMISSION -> {
+                    Text("Nearby devices access lets the browser verify that your phone is close by." +
+                        if (manual) "" else " Camera access is used only for scanning.")
+                    Button(onClick = {
+                        val missing = buildList {
+                            if (!manual && !device.canUseCamera) add(Manifest.permission.CAMERA)
+                            if (!device.canAdvertise) add(Manifest.permission.BLUETOOTH_ADVERTISE)
+                            if (!device.canConnect) add(Manifest.permission.BLUETOOTH_CONNECT)
+                        }
+                        permissionLauncher.launch(missing.toTypedArray())
+                    }) { Text("Allow required permissions") }
+                    Text("If a permission is blocked, enable it in the app’s settings.")
+                    OutlinedButton(onClick = {
+                        open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.fromParts("package", context.packageName, null)))
+                    }) { Text("Open app settings") }
                 }
-                OutlinedButton(onClick = { CableTransportService.cancelSession() }) {
-                    Text("Cancel")
+                QrReadiness.BLUETOOTH_OFF, QrReadiness.NO_ADVERTISING -> {
+                    Text(
+                        if (!device.bluetoothEnabled) "Turn on Bluetooth to reach the nearby browser."
+                        else "Bluetooth advertising isn’t available. Check settings or try a phone that supports it."
+                    )
+                    Button(onClick = { open(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }) {
+                        Text("Open Bluetooth settings")
+                    }
+                    TextButton(onClick = { device = context.readReadiness() }) { Text("Check again") }
                 }
+                QrReadiness.READY -> if (manual) {
+                    ManualEntry { start(it) }
+                } else {
+                    Text("Point the camera at the passkey QR code in your browser. Scanning starts a session.")
+                    QrScannerView(
+                        onQrCodeScanned = { start(it) },
+                        onError = { problem = "Camera unavailable. Close other camera apps or enter a test code." },
+                    )
+                }
+            }
+
+            if (device.hasCamera && device.hasBle) {
+                TextButton(onClick = {
+                    manual = !manual
+                    problem = null
+                }) { Text(if (manual) "Use camera" else "Enter a test code manually") }
             }
         }
     }
 }
 
-/**
- * CameraX preview with ML Kit barcode analysis for QR code scanning.
- */
+// Never echo free-form transport errors or the scanned secret in the UI.
+private fun sessionMessage(status: String) = when (status) {
+    "BLE Advertising...", "Advertising & connecting..." -> "Looking for the nearby browser…"
+    "Connecting to tunnel..." -> "Connecting to the browser…"
+    "Noise handshake..." -> "Establishing a secure connection…"
+    "Active — processing commands" -> "Connected. Waiting for the browser…"
+    else -> "Starting the session…"
+}
+
 @Composable
-private fun QrScannerView(
-    modifier: Modifier = Modifier,
-    onQrCodeScanned: (String) -> Unit
-) {
+private fun ManualEntry(submit: (String) -> Unit) {
+    // Do not save QR payloads across screens or configuration changes.
+    var input by remember { mutableStateOf("") }
+    Text("Use only a fresh FIDO code from your own test browser.")
+    OutlinedTextField(
+        value = input,
+        onValueChange = { input = it },
+        label = { Text("FIDO QR code content") },
+        singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Button(
+        onClick = {
+            val value = input.trim()
+            input = ""
+            submit(value)
+        },
+        enabled = input.isNotBlank(),
+    ) { Text("Start session") }
+}
+
+@androidx.annotation.OptIn(androidx.camera.core.ExperimentalGetImage::class)
+@Composable
+private fun QrScannerView(onQrCodeScanned: (String) -> Unit, onError: () -> Unit) {
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
-
-    DisposableEffect(Unit) {
-        onDispose { cameraExecutor.shutdown() }
+    val owner = LocalLifecycleOwner.current
+    val onCode by rememberUpdatedState(onQrCodeScanned)
+    val fail by rememberUpdatedState(onError)
+    val view = remember(context) {
+        PreviewView(context).apply { implementationMode = PreviewView.ImplementationMode.COMPATIBLE }
     }
-
     AndroidView(
-        modifier = modifier,
-        factory = { ctx ->
-            val previewView = PreviewView(ctx)
+        factory = { view },
+        modifier = Modifier.fillMaxWidth().aspectRatio(1.25f).clip(MaterialTheme.shapes.large),
+    )
 
-            val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
-            cameraProviderFuture.addListener({
-                val cameraProvider = cameraProviderFuture.get()
+    DisposableEffect(owner, view) {
+        // Only main-thread callbacks touch these flags. ML Kit processes images asynchronously.
+        val main = ContextCompat.getMainExecutor(context)
+        var disposed = false
+        var finished = false
+        var provider: ProcessCameraProvider? = null
+        val preview = Preview.Builder().build().apply { setSurfaceProvider(view.surfaceProvider) }
+        val analysis = ImageAnalysis.Builder()
+            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+            .build()
+        val scanner = BarcodeScanning.getClient(
+            BarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
+        )
 
-                val preview = Preview.Builder().build().also {
-                    it.surfaceProvider = previewView.surfaceProvider
-                }
+        fun reportFailure() {
+            if (!disposed && !finished) {
+                finished = true
+                fail()
+            }
+        }
 
-                val imageAnalysis = ImageAnalysis.Builder()
-                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                    .build()
+        analysis.setAnalyzer(main) { frame ->
+            val image = frame.image
+            if (disposed || finished || image == null) {
+                frame.close()
+                return@setAnalyzer
+            }
+            try {
+                scanner.process(InputImage.fromMediaImage(image, frame.imageInfo.rotationDegrees))
+                    .addOnCompleteListener(main) { task ->
+                        frame.close()
+                        if (disposed || finished || !owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                            return@addOnCompleteListener
+                        }
+                        if (!task.isSuccessful) {
+                            reportFailure()
+                            return@addOnCompleteListener
+                        }
+                        val code = task.result.firstNotNullOfOrNull { barcode ->
+                            barcode.rawValue?.takeIf { it.startsWith("FIDO:/", ignoreCase = true) }
+                        } ?: return@addOnCompleteListener
+                        finished = true
+                        onCode(code)
+                    }
+            } catch (_: Exception) {
+                frame.close()
+                reportFailure()
+            }
+        }
 
-                val scanner = BarcodeScanning.getClient()
-
-                imageAnalysis.setAnalyzer(cameraExecutor) { imageProxy ->
-                    @androidx.annotation.OptIn(androidx.camera.core.ExperimentalGetImage::class)
-                    val mediaImage = imageProxy.image
-                    if (mediaImage != null) {
-                        val inputImage = InputImage.fromMediaImage(
-                            mediaImage,
-                            imageProxy.imageInfo.rotationDegrees
-                        )
-                        scanner.process(inputImage)
-                            .addOnSuccessListener { barcodes ->
-                                for (barcode in barcodes) {
-                                    if (barcode.format == Barcode.FORMAT_QR_CODE) {
-                                        val rawValue = barcode.rawValue
-                                        if (rawValue != null && rawValue.startsWith("FIDO:/", ignoreCase = true)) {
-                                            Log.i("QrScanner", "Detected FIDO QR code")
-                                            onQrCodeScanned(rawValue)
-                                            return@addOnSuccessListener
-                                        }
-                                    }
-                                }
-                            }
-                            .addOnCompleteListener {
-                                imageProxy.close()
-                            }
-                    } else {
-                        imageProxy.close()
+        try {
+            val future = ProcessCameraProvider.getInstance(context)
+            future.addListener({
+                if (!disposed) {
+                    try {
+                        val camera = future.get()
+                        provider = camera
+                        val selector = if (camera.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA)) {
+                            CameraSelector.DEFAULT_BACK_CAMERA
+                        } else CameraSelector.DEFAULT_FRONT_CAMERA
+                        camera.bindToLifecycle(owner, selector, preview, analysis)
+                    } catch (_: Exception) {
+                        reportFailure()
                     }
                 }
-
-                try {
-                    cameraProvider.unbindAll()
-                    cameraProvider.bindToLifecycle(
-                        lifecycleOwner,
-                        CameraSelector.DEFAULT_BACK_CAMERA,
-                        preview,
-                        imageAnalysis
-                    )
-                } catch (e: Exception) {
-                    Log.e("QrScanner", "Camera bind failed", e)
-                }
-            }, ContextCompat.getMainExecutor(ctx))
-
-            previewView
+            }, main)
+        } catch (_: Exception) {
+            reportFailure()
         }
-    )
+
+        onDispose {
+            disposed = true
+            analysis.clearAnalyzer()
+            provider?.unbind(preview, analysis)
+            scanner.close()
+        }
+    }
 }

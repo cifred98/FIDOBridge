@@ -1,6 +1,5 @@
 package com.puntokek.fidobridge.transport.cable
 
-import android.util.Log
 import java.security.KeyPair
 import java.security.PublicKey
 
@@ -27,8 +26,6 @@ class NoiseHandshake(
     private val peerStaticCompressed: ByteArray? = null
 ) {
     companion object {
-        private const val TAG = "NoiseHandshake"
-
         /** Noise protocol name (31 bytes, zero-padded to 32) */
         private val PROTOCOL_NAME = "Noise_KNpsk0_P256_AESGCM_SHA256".toByteArray()
     }
@@ -87,7 +84,6 @@ class NoiseHandshake(
     fun processInitiatorHello(message: ByteArray): ByteArray? {
         try {
             if (message.size != 81) {
-                Log.e(TAG, "Initiator hello wrong size: ${message.size}, expected 81")
                 return null
             }
 
@@ -106,7 +102,6 @@ class NoiseHandshake(
             val ciphertextTag = message.sliceArray(65 until 81)
             val decrypted = decryptAndHash(ciphertextTag)
             if (decrypted == null) {
-                Log.e(TAG, "Failed to decrypt initiator's AEAD tag")
                 return null
             }
 
@@ -132,11 +127,9 @@ class NoiseHandshake(
             split()
 
             isComplete = true
-            Log.i(TAG, "Noise KNpsk0 handshake complete")
 
             return localEphemeralUncompressed + responseTag
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to process initiator hello", e)
             return null
         }
     }
@@ -243,7 +236,6 @@ class NoiseHandshake(
             mixHash(ciphertext)
             plaintext
         } catch (e: Exception) {
-            Log.e(TAG, "DecryptAndHash failed", e)
             null
         }
     }

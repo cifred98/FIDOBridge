@@ -2,15 +2,17 @@ package com.puntokek.fidobridge.transport.cable
 
 import android.content.Context
 import android.content.Intent
-import android.util.Log
 import com.puntokek.fidobridge.FidoBridgeApplication
 import com.puntokek.fidobridge.bridge.CredentialBridgeActivity
 import com.puntokek.fidobridge.bridge.PendingCredentialOperation
+import com.puntokek.fidobridge.debug.DebugLog
+import com.puntokek.fidobridge.debug.SessionEvent
 import com.puntokek.fidobridge.protocol.Ctap2StatusCode
 import com.puntokek.fidobridge.protocol.CtapResult
-import kotlinx.coroutines.*
+import com.puntokek.fidobridge.protocol.LiveTransport
 import java.io.ByteArrayInputStream
 import java.security.KeyPair
+import kotlinx.coroutines.*
 
 /**
  * Full lifecycle manager for a single caBLE session.
@@ -27,10 +29,6 @@ class CableSession(
     private val qrCode: CableQrCode,
     private val context: Context
 ) {
-    companion object {
-        private const val TAG = "CableSession"
-    }
-
     enum class State {
         IDLE,
         ADVERTISING,
@@ -63,7 +61,7 @@ class CableSession(
      * This initiates BLE advertising and tunnel connection.
      */
     fun start(): Job {
-        Log.i(TAG, "Starting caBLE session")
+        DebugLog.record(SessionEvent.QR_STARTED)
 
         // Generate our ephemeral key pair for the Noise handshake
         localKeyPair = CableCrypto.generateP256KeyPair()
@@ -86,18 +84,14 @@ class CableSession(
 
                 val connectedOk = tunnel!!.connected.await()
                 if (!connectedOk) {
-                    Log.e(TAG, "Failed to connect to tunnel server")
                     close()
                     return@launch
                 }
-                Log.i(TAG, "Tunnel connected")
 
                 // Step 2: Get routing ID from tunnel server response
                 val routingId = tunnel!!.routingId ?: run {
-                    Log.w(TAG, "No routing ID from server, using random")
                     ByteArray(3).also { java.security.SecureRandom().nextBytes(it) }
                 }
-                Log.i(TAG, "Routing ID received")
 
                 // Step 3: Build EID with server-provided routing ID
                 val nonce = ByteArray(10).also { java.security.SecureRandom().nextBytes(it) }
@@ -109,7 +103,7 @@ class CableSession(
                 bleAdvertiser = CableBleAdvertiser(context)
                 val advertisingStarted = bleAdvertiser!!.startAdvertising(advertPayload)
                 if (!advertisingStarted) {
-                    Log.w(TAG, "BLE advertising failed to start, continuing with tunnel only")
+                    DebugLog.record(SessionEvent.BLE_FAILED)
                 }
 
                 // Perform Noise handshake (initiator connects after detecting BLE advert)
@@ -120,7 +114,7 @@ class CableSession(
                 bleAdvertiser?.stopAdvertising()
 
                 if (!handshakeSuccess) {
-                    Log.e(TAG, "Noise handshake failed")
+                    DebugLog.record(SessionEvent.HANDSHAKE_FAILED)
                     close()
                     return@launch
                 }
@@ -130,14 +124,15 @@ class CableSession(
 
                 // Enter active state — process CTAP2 commands
                 state = State.ACTIVE
-                Log.i(TAG, "caBLE session ACTIVE — ready for CTAP2 commands")
+                DebugLog.record(SessionEvent.HYBRID_READY)
 
                 processCtap2Loop()
             } catch (e: CancellationException) {
-                Log.i(TAG, "Session cancelled")
+                // The caller cancelled the session.
             } catch (e: Exception) {
-                Log.e(TAG, "Session error", e)
+                DebugLog.record(SessionEvent.HYBRID_FAILED)
             } finally {
+                DebugLog.record(SessionEvent.HYBRID_ENDED)
                 cleanup()
             }
         }
@@ -164,19 +159,16 @@ class CableSession(
 
         // Wait for initiator hello (81 bytes: 65 ephemeral + 16 AEAD tag)
         val initiatorHello = tunnel!!.receive() ?: run {
-            Log.e(TAG, "Tunnel closed before receiving handshake")
             return false
         }
 
         // Process and generate response
         val response = noiseHandshake!!.processInitiatorHello(initiatorHello) ?: run {
-            Log.e(TAG, "Failed to process initiator hello")
             return false
         }
 
         // Send our handshake response (81 bytes: 65 ephemeral + 16 AEAD tag)
         tunnel!!.send(response)
-        Log.i(TAG, "Sent handshake response (${response.size} bytes)")
 
         return noiseHandshake!!.isComplete
     }
@@ -187,7 +179,7 @@ class CableSession(
      */
     @OptIn(ExperimentalUnsignedTypes::class)
     private suspend fun sendPostHandshakeMessage() {
-        val getInfoCbor = com.puntokek.fidobridge.protocol.Ctap2Authenticator.handleGetInfo()
+        val getInfoCbor = com.puntokek.fidobridge.protocol.Ctap2Authenticator.handleGetInfo(LiveTransport.HYBRID)
         val getInfoBytes = getInfoCbor.toCbor()
 
         // Build post-handshake CBOR: { 0x01: getInfoBytes }
@@ -198,7 +190,6 @@ class CableSession(
 
         val encrypted = noiseHandshake!!.encrypt(postHandshake)
         tunnel!!.send(encrypted)
-        Log.i(TAG, "Sent post-handshake message (${postHandshake.size} bytes plaintext)")
     }
 
     /**
@@ -214,7 +205,7 @@ class CableSession(
                 // Decrypt the incoming message
                 val plaintext = noiseHandshake!!.decrypt(encryptedMsg)
                 if (plaintext.isEmpty()) {
-                    Log.w(TAG, "Received empty message after decryption")
+                    DebugLog.record(SessionEvent.HYBRID_FAILED)
                     continue
                 }
 
@@ -222,13 +213,12 @@ class CableSession(
                 val frameType = plaintext[0]
                 when (frameType) {
                     CableConstants.FrameType.SHUTDOWN -> {
-                        Log.i(TAG, "Received shutdown frame")
                         break
                     }
                     CableConstants.FrameType.CTAP -> {
                         // CTAP frame: [0x01] [ctap2_command_byte] [cbor_payload...]
                         if (plaintext.size < 2) {
-                            Log.w(TAG, "CTAP frame too short")
+                            DebugLog.record(SessionEvent.HYBRID_FAILED)
                             continue
                         }
                         val ctap2Data = plaintext.sliceArray(1 until plaintext.size)
@@ -238,17 +228,14 @@ class CableSession(
                         val framedResponse = byteArrayOf(CableConstants.FrameType.CTAP) + responseData
                         val encryptedResponse = noiseHandshake!!.encrypt(framedResponse)
                         tunnel!!.send(encryptedResponse)
-                        Log.d(TAG, "Sent CTAP2 response (${responseData.size} bytes)")
                     }
-                    CableConstants.FrameType.UPDATE -> {
-                        Log.i(TAG, "Received update frame (linking info) — ignored")
-                    }
+                    CableConstants.FrameType.UPDATE -> Unit // No linking state stored.
                     else -> {
-                        Log.w(TAG, "Unknown frame type: 0x${"%02x".format(frameType)}")
+                        DebugLog.record(SessionEvent.HYBRID_FAILED)
                     }
                 }
             } catch (e: Exception) {
-                Log.e(TAG, "Error processing message", e)
+                DebugLog.record(SessionEvent.HYBRID_FAILED)
                 // Send error response
                 val errorFrame = byteArrayOf(CableConstants.FrameType.CTAP, Ctap2StatusCode.OTHER.code)
                 val encrypted = noiseHandshake!!.encrypt(errorFrame)
@@ -264,7 +251,7 @@ class CableSession(
     private suspend fun handleCtap2Command(ctap2Data: ByteArray): ByteArray {
         val ctap2Command = ctap2Data[0].toUByte()
         val payload = ByteArrayInputStream(ctap2Data, 1, ctap2Data.size - 1)
-        val result = FidoBridgeApplication.commandRouter.processCommand(ctap2Command, payload)
+        val result = FidoBridgeApplication.commandRouter.processCommand(ctap2Command, payload, LiveTransport.HYBRID)
 
         return when (result) {
             is CtapResult.Immediate -> result.response.data ?: byteArrayOf(Ctap2StatusCode.OK.code)
@@ -286,7 +273,7 @@ class CableSession(
         return try {
             pending.deferred.await()
         } catch (e: Exception) {
-            Log.e(TAG, "Async credential operation failed", e)
+            DebugLog.record(SessionEvent.PROVIDER_FAILED)
             byteArrayOf(Ctap2StatusCode.OTHER.code)
         }
     }
@@ -294,7 +281,6 @@ class CableSession(
     /** Close the session and release all resources. */
     fun close() {
         if (state == State.CLOSED) return
-        Log.i(TAG, "Closing caBLE session (was $state)")
         state = State.CLOSED
         sessionJob?.cancel()
         cleanup()

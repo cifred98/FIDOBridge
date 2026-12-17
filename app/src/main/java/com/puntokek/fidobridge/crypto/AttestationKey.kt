@@ -95,7 +95,7 @@ object AttestationKey {
             Log.i(TAG, "Loaded existing attestation keys")
         } else {
             generateAndSaveKeys(aaguid, getCertParamsFromSettings())
-            Log.i(TAG, "Generated new attestation keys (aaguid=${aaguid.toHex()})")
+            Log.i(TAG, "Generated new attestation keys")
         }
     }
 
@@ -117,7 +117,7 @@ object AttestationKey {
     @Synchronized
     fun regenerate(aaguid: ByteArray, certParams: CertParams = getCertParamsFromSettings()) {
         require(aaguid.size == 16) { "AAGUID must be 16 bytes" }
-        Log.i(TAG, "Regenerating attestation keys with aaguid=${aaguid.toHex()}")
+        Log.i(TAG, "Regenerating attestation keys")
 
         // Delete old files
         listOf(CA_KEY_FILE, CA_CERT_FILE, LEAF_KEY_FILE, LEAF_CERT_FILE).forEach {

@@ -80,7 +80,7 @@ object MdsParser {
                     certSubject = x509.subjectX500Principal.name
                     certIssuer = x509.issuerX500Principal.name
                 } catch (e: Exception) {
-                    Log.w(TAG, "Failed to parse cert for $aaguid: ${e.message}")
+                    Log.w(TAG, "Failed to parse cert")
                 }
             }
 
@@ -111,7 +111,7 @@ object MdsParser {
             val cf = CertificateFactory.getInstance("X.509")
             cf.generateCertificate(der.inputStream()) as X509Certificate
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to decode certificate: ${e.message}")
+            Log.e(TAG, "Failed to decode certificate")
             null
         }
     }

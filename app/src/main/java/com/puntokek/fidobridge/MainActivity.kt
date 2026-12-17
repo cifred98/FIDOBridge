@@ -2,79 +2,105 @@ package com.puntokek.fidobridge
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.dp
 import com.puntokek.fidobridge.ui.cable.CableQrScanScreen
-import com.puntokek.fidobridge.ui.debug.DebugLogPanel
-import com.puntokek.fidobridge.ui.settings.AttestationKeyScreen
-import com.puntokek.fidobridge.ui.settings.RpIdOverridesScreen
-import com.puntokek.fidobridge.ui.settings.TransportSettingsScreen
+import com.puntokek.fidobridge.ui.connect.ConnectScreen
 import com.puntokek.fidobridge.ui.theme.FIDOBridgeTheme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent {
-            FIDOBridgeTheme {
-                MainScreen()
+        setContent { FIDOBridgeTheme { MainScreen() } }
+    }
+}
+
+private enum class Destination(val label: String) {
+    CONNECT("Connect"), LAB("Developer Lab"), TRACE("Inspector"),
+}
+
+@Composable
+private fun MainScreen() {
+    var tab by rememberSaveable { mutableStateOf(Destination.CONNECT) }
+    var scanning by rememberSaveable { mutableStateOf(false) }
+    val screenState = rememberSaveableStateHolder()
+
+    BackHandler(enabled = scanning || tab != Destination.CONNECT) {
+        if (scanning) scanning = false else tab = Destination.CONNECT
+    }
+
+    Scaffold(
+        bottomBar = {
+            if (!scanning) NavigationBar {
+                Destination.entries.forEach { destination ->
+                    NavigationBarItem(
+                        icon = { DestinationIcon(destination) },
+                        label = { Text(destination.label) },
+                        selected = tab == destination,
+                        onClick = { tab = destination },
+                    )
+                }
+            }
+        },
+    ) { insets ->
+        Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets).imePadding()) {
+            if (scanning) {
+                CableQrScanScreen(onBack = { scanning = false })
+            } else {
+                screenState.SaveableStateProvider(tab.name) {
+                    when (tab) {
+                        Destination.CONNECT -> ConnectScreen(onScan = { scanning = true })
+                        Destination.LAB -> LabScreen()
+                        Destination.TRACE -> TraceScreen()
+                    }
+                }
             }
         }
     }
 }
 
+// Simple theme-aware line icons. Each is labelled by its NavigationBarItem.
 @Composable
-private fun MainScreen() {
-    var selectedTab by remember { mutableIntStateOf(0) }
+private fun DestinationIcon(destination: Destination) {
+    val ink = LocalContentColor.current
+    Canvas(Modifier.size(24.dp)) {
+        fun point(x: Int, y: Int) = Offset(size.width * x / 24f, size.height * y / 24f)
+        fun line(x1: Int, y1: Int, x2: Int, y2: Int) =
+            drawLine(ink, point(x1, y1), point(x2, y2), 2.dp.toPx(), StrokeCap.Round)
+        fun ring(x: Int, y: Int, radius: Int) =
+            drawCircle(ink, radius.dp.toPx(), point(x, y), style = Stroke(2.dp.toPx()))
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        bottomBar = {
-            NavigationBar {
-                NavigationBarItem(
-                    icon = { Text("📋") },
-                    label = { Text("Debug") },
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 }
-                )
-                NavigationBarItem(
-                    icon = { Text("📷") },
-                    label = { Text("caBLE") },
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 }
-                )
-                NavigationBarItem(
-                    icon = { Text("🔑") },
-                    label = { Text("Attestation") },
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 }
-                )
-                NavigationBarItem(
-                    icon = { Text("📡") },
-                    label = { Text("Transports") },
-                    selected = selectedTab == 3,
-                    onClick = { selectedTab = 3 }
-                )
-                NavigationBarItem(
-                    icon = { Text("⚙️") },
-                    label = { Text("Overrides") },
-                    selected = selectedTab == 4,
-                    onClick = { selectedTab = 4 }
-                )
+        when (destination) {
+            Destination.CONNECT -> {
+                ring(6, 12, 4)
+                ring(18, 12, 4)
+                line(10, 12, 14, 12)
             }
-        }
-    ) { innerPadding ->
-        when (selectedTab) {
-            0 -> DebugLogPanel(modifier = Modifier.padding(innerPadding))
-            1 -> CableQrScanScreen(modifier = Modifier.padding(innerPadding))
-            2 -> AttestationKeyScreen(modifier = Modifier.padding(innerPadding))
-            3 -> TransportSettingsScreen(modifier = Modifier.padding(innerPadding))
-            4 -> RpIdOverridesScreen(modifier = Modifier.padding(innerPadding))
+            Destination.LAB -> {
+                line(3, 7, 6, 7)
+                ring(9, 7, 3)
+                line(12, 7, 21, 7)
+                line(3, 17, 12, 17)
+                ring(15, 17, 3)
+                line(18, 17, 21, 17)
+            }
+            Destination.TRACE -> {
+                ring(10, 10, 7)
+                line(15, 15, 21, 21)
+            }
         }
     }
 }

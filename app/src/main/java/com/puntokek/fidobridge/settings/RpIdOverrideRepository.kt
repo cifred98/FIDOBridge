@@ -103,7 +103,7 @@ object RpIdOverrideRepository {
                 )
             }
         } catch (e: Exception) {
-            Log.w(TAG, "Failed to load overrides", e)
+            Log.w(TAG, "Failed to load overrides")
             emptyList()
         }
     }

@@ -50,7 +50,7 @@ object MdsRepository {
             Log.i(TAG, "Loaded ${parsed.size} authenticator entries")
             true
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to import MDS blob", e)
+            Log.e(TAG, "Failed to import MDS blob")
             false
         }
     }
@@ -71,7 +71,7 @@ object MdsRepository {
             _isLoaded.value = parsed.isNotEmpty()
             Log.i(TAG, "Loaded ${parsed.size} entries from cache")
         } catch (e: Exception) {
-            Log.w(TAG, "Failed to load MDS cache, clearing", e)
+            Log.w(TAG, "Failed to load MDS cache, clearing")
             cacheFile.delete()
         }
     }

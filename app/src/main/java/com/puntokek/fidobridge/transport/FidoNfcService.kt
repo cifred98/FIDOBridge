@@ -3,7 +3,6 @@ package com.puntokek.fidobridge.transport
 import android.content.Intent
 import android.nfc.cardemulation.HostApduService
 import android.os.Bundle
-import android.util.Log
 import androidx.credentials.CredentialManager
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.GetPublicKeyCredentialOption
@@ -12,12 +11,13 @@ import com.puntokek.fidobridge.FidoBridgeApplication
 import com.puntokek.fidobridge.bridge.CredentialBridgeActivity
 import com.puntokek.fidobridge.bridge.PendingCredentialOperation
 import com.puntokek.fidobridge.debug.DebugLog
+import com.puntokek.fidobridge.debug.SessionEvent
 import com.puntokek.fidobridge.protocol.Ctap2StatusCode
 import com.puntokek.fidobridge.protocol.CtapResult
+import com.puntokek.fidobridge.protocol.LiveTransport
 import com.puntokek.fidobridge.protocol.NfcCtap
 import com.puntokek.fidobridge.transport.apdu.ApduRequest
 import com.puntokek.fidobridge.transport.apdu.ApduResponse
-import com.puntokek.fidobridge.util.toHex
 import kotlinx.coroutines.*
 import java.io.ByteArrayInputStream
 
@@ -31,34 +31,23 @@ import java.io.ByteArrayInputStream
 @OptIn(ExperimentalUnsignedTypes::class)
 class FidoNfcService : HostApduService() {
 
-    companion object {
-        private const val TAG = "FidoNfcService"
-    }
-
     private val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var pendingJob: Job? = null
 
     /** True while waiting for a CredentialManager result to call sendResponseApdu(). */
     @Volatile private var asyncInFlight = false
 
-    override fun onCreate() {
-        super.onCreate()
-        Log.i(TAG, "onCreate — NFC HCE ready")
-    }
-
     // ── APDU routing ─────────────────────────────────────────────────────
 
     override fun processCommandApdu(commandApdu: ByteArray, extras: Bundle?): ByteArray? {
-        Log.d(TAG, "raw APDU (${commandApdu.size}B): ${commandApdu.toHex()}")
-
         try {
             val request = ApduRequest.parse(commandApdu.toUByteArray())
-            DebugLog.logRequest(commandApdu, request)
+            DebugLog.record(SessionEvent.NFC_REQUEST)
 
             // While an async credential operation is running, absorb duplicate
             // commands from the reader (it retries while the user interacts).
             if (asyncInFlight) {
-                Log.i(TAG, "Async in-flight — absorbing command, returning null")
+                DebugLog.record(SessionEvent.NFC_PENDING)
                 return null
             }
 
@@ -67,8 +56,7 @@ class FidoNfcService : HostApduService() {
             return when (result) {
                 is CtapResult.Immediate -> {
                     val encoded = result.response.encode()
-                    DebugLog.logResponse(encoded, result.response)
-                    Log.d(TAG, "raw response (${encoded.size}B): ${encoded.toHex()}")
+                    DebugLog.record(SessionEvent.NFC_RESPONSE)
                     encoded
                 }
                 is CtapResult.Async -> {
@@ -77,7 +65,7 @@ class FidoNfcService : HostApduService() {
                 }
             }
         } catch (t: Throwable) {
-            Log.e(TAG, "processCommandApdu failed", t)
+            DebugLog.record(SessionEvent.NFC_FAILED)
             return ApduResponse(ApduResponse.SW_UNKNOWN).encode()
         }
     }
@@ -86,19 +74,13 @@ class FidoNfcService : HostApduService() {
      * Route an APDU to the appropriate handler.
      */
     private fun routeApdu(request: ApduRequest): CtapResult {
-        Log.i(TAG, "routeApdu cla=0x${request.cla.toString(16).padStart(2, '0')} " +
-                "ins=0x${request.ins.toString(16).padStart(2, '0')} " +
-                "p1=0x${request.p1.toString(16).padStart(2, '0')} " +
-                "p2=0x${request.p2.toString(16).padStart(2, '0')} " +
-                "dataLen=${request.data.size}")
-
         // SELECT AID (ISO 7816-4)
         if (request.cla.toInt() == 0x00 &&
             request.ins.toInt() == NfcCtap.INS_SELECT &&
             request.p1.toInt() == 0x04 &&
             request.p2.toInt() == 0x00
         ) {
-            Log.i(TAG, "SELECT AID → returning FIDO version string")
+            DebugLog.record(SessionEvent.NFC_SELECTED)
             return CtapResult.Immediate(
                 ApduResponse(ApduResponse.SW_NO_ERROR, NfcCtap.SELECT_RESPONSE)
             )
@@ -115,10 +97,10 @@ class FidoNfcService : HostApduService() {
             val payload = ByteArrayInputStream(
                 request.data.toByteArray(), 1, request.data.size - 1
             )
-            return FidoBridgeApplication.commandRouter.processCommand(ctap2Command, payload)
+            return FidoBridgeApplication.commandRouter.processCommand(ctap2Command, payload, LiveTransport.NFC)
         }
 
-        Log.w(TAG, "Unrecognised command → SW_INS_NOT_SUPPORTED")
+        DebugLog.record(SessionEvent.NFC_UNSUPPORTED)
         return CtapResult.Immediate(ApduResponse(ApduResponse.SW_INS_NOT_SUPPORTED))
     }
 
@@ -138,7 +120,7 @@ class FidoNfcService : HostApduService() {
                 // launching the (potentially slow) activity UI.
                 if (pending.type == PendingCredentialOperation.Type.GET) {
                     if (!preCheckCredentials(pending)) {
-                        Log.i(TAG, "Pre-check: no credentials for ${pending.origin}")
+                        DebugLog.record(SessionEvent.PROVIDER_EMPTY)
                         sendCtap2Response(byteArrayOf(Ctap2StatusCode.NO_CREDENTIALS.code))
                         return@launch
                     }
@@ -159,12 +141,10 @@ class FidoNfcService : HostApduService() {
 
                 // Wait for the activity to complete the deferred
                 val responseData = pending.deferred.await()
-                Log.d(TAG, "Async completed (${responseData.size}B)")
                 sendCtap2Response(responseData)
             } catch (e: CancellationException) {
-                Log.w(TAG, "Async operation cancelled")
             } catch (e: Exception) {
-                Log.e(TAG, "Async operation failed", e)
+                DebugLog.record(SessionEvent.NFC_FAILED)
                 sendCtap2Response(byteArrayOf(Ctap2StatusCode.OTHER.code))
             } finally {
                 asyncInFlight = false
@@ -194,13 +174,10 @@ class FidoNfcService : HostApduService() {
                 "androidx.credentials.TYPE_PUBLIC_KEY_CREDENTIAL"
             ) || prepared.hasAuthenticationResults()
 
-            Log.i(TAG, "preCheck: origin=${pending.origin} hasResults=$hasResults")
             hasResults
         } catch (e: NoCredentialException) {
-            Log.i(TAG, "preCheck: NoCredentialException for ${pending.origin}")
             false
         } catch (e: Exception) {
-            Log.w(TAG, "preCheck failed — proceeding to full flow", e)
             true
         }
     }
@@ -210,8 +187,7 @@ class FidoNfcService : HostApduService() {
     private fun sendCtap2Response(data: ByteArray) {
         val response = ApduResponse(ApduResponse.SW_NO_ERROR, data)
         val encoded = response.encode()
-        DebugLog.logResponse(encoded, response)
-        Log.d(TAG, "sendResponseApdu (${encoded.size}B): ${encoded.toHex()}")
+        DebugLog.record(SessionEvent.NFC_RESPONSE)
         sendResponseApdu(encoded)
     }
 
@@ -225,7 +201,7 @@ class FidoNfcService : HostApduService() {
     }
 
     override fun onDeactivated(reason: Int) {
-        Log.i(TAG, "onDeactivated reason=$reason")
+        DebugLog.record(SessionEvent.NFC_LOST)
         cancelAsyncOperation()
     }
 

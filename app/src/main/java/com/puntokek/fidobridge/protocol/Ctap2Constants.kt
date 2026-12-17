@@ -51,8 +51,9 @@ enum class Ctap2StatusCode(val code: Byte) {
 
 data class Ctap2Error(val status: Ctap2StatusCode) : Throwable(status.name)
 
+@Suppress("UNUSED_PARAMETER")
 fun ctap2Error(status: Ctap2StatusCode, message: String? = null): Nothing {
-    android.util.Log.w("CTAP2", "${status.name}: $message")
+    // A caller-supplied diagnostic may include provider data. Propagate only the typed status.
     throw Ctap2Error(status)
 }
 

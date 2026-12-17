@@ -1,118 +1,80 @@
 # FIDOBridge
 
-An Android app that turns your phone into a **FIDO2 security key** using NFC Host Card Emulation (HCE) or **caBLE** (Cloud-Assisted BLE) hybrid transport.
+FIDOBridge is an **Android developer tool** for exploring passkey registration and sign-in over NFC or a browser QR code. It routes requests to Android Credential Manager and the selected password manager. It is not a standalone passkey vault or a certified security key.
 
-When a client requests FIDO2 authentication or registration, FIDOBridge intercepts the CTAP2 commands and delegates them to Android's [CredentialManager API](https://developer.android.com/identity/sign-in/credential-manager), which in turn uses your system password manager (e.g. Bitwarden) to handle passkeys.
+## Choose a workflow
 
-## Transport methods
+| Screen | Use it to |
+| --- | --- |
+| **Connect** | Check what your phone supports and start a QR session, or prepare for an NFC tap. |
+| **Developer Lab** | Look up protocol fields, try sample values and switch between offline profiles. |
+| **Inspector** | Explore decoded example messages. Debug builds also show a separate, in-memory session timeline. |
 
-### NFC (Host Card Emulation)
+You can use the catalog and examples without a reader, vault or second device. To try the bridge itself, use an authorized test site, a separate test account and a provider configured for testing.
 
-1. **Tap your phone** on an NFC reader that requests FIDO2 authentication
-2. FIDOBridge receives the CTAP2 command via NFC
-3. Your password manager prompts you to select or create a passkey
-4. The response is sent back to the NFC reader
+## Build this branch
 
-### caBLE (QR code / Hybrid)
-
-1. On a computer, start a FIDO2 registration or authentication and choose "Use a different device"
-2. Open FIDOBridge and tap **Scan QR Code**
-3. Scan the QR code displayed by the browser (e.g. Chrome)
-4. FIDOBridge establishes a secure tunnel via BLE + WebSocket
-5. Your password manager prompts you to select or create a passkey
-6. The response is sent back to the browser over the encrypted tunnel
-
-This lets you use your phone as a security key for any computer with Bluetooth — no NFC reader required.
-
-## Supported CTAP2 commands
-
-| Command | Description |
-|---|---|
-| `GetInfo` | Returns authenticator capabilities |
-| `MakeCredential` | Creates a new passkey (delegates to CredentialManager) |
-| `GetAssertion` | Signs an authentication challenge (delegates to CredentialManager) |
-
-## Setup
-
-## Requirements
-
-- Android 14+ (API 34)
-- A password manager that supports passkeys **and** allows manually trusting third-party apps as privileged callers (e.g. Bitwarden)
-- **For NFC:** NFC enabled on your phone
-- **For caBLE:** Bluetooth enabled, camera permission (for QR scanning)
-
-### Installation
-
-Download the latest APK from the [Releases](https://github.com/cifred98/FIDOBridge/releases) page, or build from source:
+Use JDK 21 and Android SDK platform 36.1. From the repository root:
 
 ```bash
-./gradlew assembleDebug
+./gradlew :app:testDebugUnitTest :app:assembleDebug
 ```
 
-The APK will be at `app/build/outputs/apk/debug/app-debug.apk`.
+The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. A published APK from a different branch or tag may have a different UI.
 
-### First use
+## Connect a test device
 
-1. Install FIDOBridge and open it once
-2. Grant camera and Bluetooth permissions when prompted
-3. For NFC: make sure NFC is enabled, then tap on a reader
-4. For caBLE: tap "Scan QR Code" and scan the code from your browser
+The phone running FIDOBridge needs **Android 14 or newer**. For live registration and sign-in, its credential provider must support passkeys and authorize the app to make requests for another origin. Installing the app does not grant that trust. Check the [Android guidance for privileged callers](https://developer.android.com/identity/sign-in/privileged-apps) and the provider’s documentation. If the provider rejects the caller, stop and check compatibility rather than dismissing a trust warning.
 
-The NFC transport runs entirely in the background via HCE — you don't need to open the app before tapping.
+### Browser QR (hybrid)
 
-### Transport override
+1. On a nearby computer, start registration or sign-in on your test site and choose the option to use another device. Leave the browser’s QR code visible.
+2. On the phone, open **Connect** and choose the QR scanner. Allow camera and Nearby devices access when prompted.
+3. Scan the code. Review the site and operation in the password manager, approve only the expected request, and check the final result in the browser.
 
-In Settings → Transport, you can override the transport type advertised in `authenticatorGetInfo`. This controls what the client sees in the `transports` field, regardless of which transport is actually in use.
+This path requires a compatible camera, Bluetooth Low Energy advertising, proximity to the client and network access to the tunnel. NFC and host card emulation (HCE) are **optional**. If the scanner cannot start, check camera access, Bluetooth, Nearby devices and device capabilities before requesting a fresh QR code.
 
-## Example: Bitwarden
+### NFC tap
 
-### Registering a passkey
+1. Use a phone with NFC and [host card emulation](https://developer.android.com/develop/connectivity/nfc/hce). Turn NFC on and check readiness in **Connect**.
+2. Start the security-key flow on an NFC-capable test reader and hold the phone near the reader.
+3. Review the password manager prompt. Keep the phone in place during approval, then check the result on the reader.
 
-1. On a computer or another device, go to a website that supports passkeys (e.g. a Bitwarden vault, GitHub, Google)
-2. Start the "Add security key" flow and choose NFC
-3. Tap your phone on the NFC reader
-4. Bitwarden will prompt you to save the passkey — confirm and follow the prompts
-5. The passkey is now stored in your Bitwarden vault
+The Android HCE service receives taps in the background. The scanner, camera and Bluetooth permissions are not required for this path.
 
-### Authenticating
+## Explore the protocol
 
-1. On the website, start the sign-in flow with a security key
-2. Tap your phone on the NFC reader
-3. Bitwarden will prompt you to select the passkey — confirm with biometrics
-4. You're signed in
+**Developer Lab** opens the full reference catalog. Search by abbreviation or meaning, then select a field for its explanation, support status and reference. For example, `rk` refers to discoverable credentials. The status distinguishes bridge code from provider-dependent, client-side, partially implemented and preview-only behavior. It is not a compatibility test of the installed password manager.
 
-### Trusting the app origin
+Create or copy a local sample profile, edit a field or add a custom one, and review **Changes**. Reset affects the selected profile, not the password manager. Profile data persists, so use dummy values only. Profiles model examples; they do not change live requests, provider approval, advertised capabilities or the inspector’s built-in fixtures.
 
-FIDOBridge uses `setOrigin()` to pass the relying party's domain to CredentialManager. Since FIDOBridge is not in the system's trusted browser allowlist, your password manager will show a warning that the app is **not a trusted caller**.
+In **Inspector**, select a sample and tap fields to see what they mean alongside the example bytes. The examples include NFC command and response envelopes (APDUs), CTAP status and CBOR fields, WebAuthn authenticator data and hybrid setup metadata. An NFC exchange can succeed while the credential operation fails: compare the two status fields in the error example. The examples are synthetic, not captured sessions or a general-purpose decoder for arbitrary packets.
 
-Your password manager **must** support manually trusting third-party apps as privileged callers.
-**In Bitwarden**:
-1. On the first authentication, a warning will appear about an untrusted app
-2. Choose to **trust this app**
-3. Subsequent authentications will work without the warning
+In debug builds, **Inspector → Session status** shows the last 100 events, newest first. Entries contain a timestamp and a predefined stage or outcome, not raw commands, QR codes, provider responses, credentials or exception text. The timeline is process-local; use **Clear** to empty it. A provider response or a closed tunnel does not mean the site accepted the sign-in.
 
-## NFC reader compatibility
+## Coverage and limits
 
-> [!NOTE]
-> **Android phones as NFC readers**: Android only recently added support for reading FIDO2 security keys over NFC. If the phone acting as the **reader** (not the phone running FIDOBridge) does not support this, you will need to install [AuthNKey](https://f-droid.org/it/packages/pl.lebihan.authnkey/) on the reader phone to enable FIDO2 NFC reader functionality.
->
-> This is **only needed on the reader side**. The phone running FIDOBridge does not need any additional apps.
->
-> **iPhones** acting as NFC readers should work without any additional setup.
+| Area | Current scope |
+| --- | --- |
+| `GetInfo` | Existing `FIDO_2_0` baseline, authenticator model ID (AAGUID) and the observed transport when known. Does not advertise optional provider features or arbitrary profile values. |
+| `MakeCredential` / `GetAssertion` | Delegated to Android Credential Manager. Both request user verification; availability depends on the provider and platform. |
+| Other commands and extensions | Catalog coverage is not protocol implementation. The router does not implement other commands such as authenticator reset, client PIN or credential management. |
+| Hardware validation | Pending. Neither general phone/reader compatibility nor conformance is claimed. |
 
-## Debug logging
+**Upgrades:** older verification and capability overrides remain stored but are ignored for live requests and capability discovery. The bridge no longer rewrites presence, verification or backup flags. The older registration path still uses the bridge’s configured AAGUID and attestation format, including its existing local key and certificate for packed attestation. This is not a hardware provenance guarantee or a migration of that identity.
 
-In debug builds, FIDOBridge shows an APDU debug log in the main activity with:
-- Raw APDU hex data
-- Decoded CTAP2 commands and CBOR payloads
-- Response status codes and data
+### Suggested verification
 
-This is also output to Logcat under the `APDU-DEBUG` tag.
+- Check that **Connect** permits QR setup on a phone without NFC, and that declining camera permission does not block NFC on an HCE-capable phone.
+- On both paths, try registration, sign-in, cancellation, an interrupted connection and a fresh retry using test credentials. Confirm success on the test site, not just in the app.
+- Compare a clean install with an upgrade. Inspect the active transport and verify that changing a Lab profile does not alter live requests. Confirm the status timeline clears and contains no payloads.
+
+References for future coverage: [CTAP 2.3 Proposed Standard](https://fidoalliance.org/specs/fido-v2.3-ps-20260226/fido-client-to-authenticator-protocol-v2.3-ps-20260226.html) and [WebAuthn Level 3](https://www.w3.org/TR/2026/REC-webauthn-3-20260825/).
 
 ## Architecture
 
 ```
-NFC Reader                          Browser (Chrome)
+NFC Reader                          Compatible browser
     │                                     │
     ▼ (ISO 7816 APDUs)                    ▼ (QR code)
 FidoNfcService (HCE)               CableQrScanScreen
@@ -137,7 +99,7 @@ Ctap2CommandRouter ◄───────────────────�
         Android CredentialManager
             │
             ▼
-        Password Manager (Bitwarden, etc.)
+        Configured password manager
 ```
 
 ## License

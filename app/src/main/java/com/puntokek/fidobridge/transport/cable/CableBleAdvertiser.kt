@@ -4,7 +4,8 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.le.*
 import android.content.Context
 import android.os.ParcelUuid
-import android.util.Log
+import com.puntokek.fidobridge.debug.DebugLog
+import com.puntokek.fidobridge.debug.SessionEvent
 import java.util.UUID
 
 /**
@@ -17,7 +18,6 @@ import java.util.UUID
 class CableBleAdvertiser(private val context: Context) {
 
     companion object {
-        private const val TAG = "CableBleAdvertiser"
         private val CABLE_SERVICE_UUID = ParcelUuid(
             UUID.fromString(CableConstants.CABLE_BLE_SERVICE_UUID)
         )
@@ -28,12 +28,12 @@ class CableBleAdvertiser(private val context: Context) {
 
     private val advertiseCallback = object : AdvertiseCallback() {
         override fun onStartSuccess(settingsInEffect: AdvertiseSettings?) {
-            Log.i(TAG, "BLE advertising started successfully")
+            DebugLog.record(SessionEvent.BLE_READY)
             isAdvertising = true
         }
 
         override fun onStartFailure(errorCode: Int) {
-            Log.e(TAG, "BLE advertising failed to start: errorCode=$errorCode")
+            DebugLog.record(SessionEvent.BLE_FAILED)
             isAdvertising = false
         }
     }
@@ -52,13 +52,11 @@ class CableBleAdvertiser(private val context: Context) {
         val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
         val adapter = bluetoothManager?.adapter
         if (adapter == null || !adapter.isEnabled) {
-            Log.e(TAG, "Bluetooth adapter not available or not enabled")
             return false
         }
 
         advertiser = adapter.bluetoothLeAdvertiser
         if (advertiser == null) {
-            Log.e(TAG, "BLE advertising not supported on this device")
             return false
         }
 
@@ -78,10 +76,8 @@ class CableBleAdvertiser(private val context: Context) {
 
         try {
             advertiser?.startAdvertising(settings, data, advertiseCallback)
-            Log.i(TAG, "BLE advertising initiated with ${advertPayload.size}-byte payload")
             return true
         } catch (e: SecurityException) {
-            Log.e(TAG, "Missing BLUETOOTH_ADVERTISE permission", e)
             return false
         }
     }
@@ -93,11 +89,10 @@ class CableBleAdvertiser(private val context: Context) {
         if (isAdvertising) {
             try {
                 advertiser?.stopAdvertising(advertiseCallback)
-            } catch (e: SecurityException) {
-                Log.w(TAG, "SecurityException stopping advertising", e)
+            } catch (_: SecurityException) {
+                // Permission may have been withdrawn after starting.
             }
             isAdvertising = false
-            Log.i(TAG, "BLE advertising stopped")
         }
     }
 

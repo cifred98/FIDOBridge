@@ -1,7 +1,5 @@
 package com.puntokek.fidobridge.transport.apdu
 
-import com.puntokek.fidobridge.util.toHex
-
 data class ApduResponse(
     val status: UShort,
     val data: ByteArray?
@@ -10,11 +8,7 @@ data class ApduResponse(
 
     constructor(status: UShort, data: String) : this(status, data.toByteArray(Charsets.US_ASCII))
 
-    override fun toString(): String {
-        return "ApduResponse(status=%04x, data=%s)".format(
-            status.toInt(), (data ?: ByteArray(0)).toHex()
-        )
-    }
+    override fun toString(): String = "ApduResponse(redacted)"
 
     fun encode(): ByteArray {
         val ret: ByteArray

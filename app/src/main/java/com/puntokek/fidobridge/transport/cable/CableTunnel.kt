@@ -1,6 +1,7 @@
 package com.puntokek.fidobridge.transport.cable
 
-import android.util.Log
+import com.puntokek.fidobridge.debug.DebugLog
+import com.puntokek.fidobridge.debug.SessionEvent
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ClosedReceiveChannelException
@@ -19,7 +20,6 @@ import okio.ByteString.Companion.toByteString
 class CableTunnel {
 
     companion object {
-        private const val TAG = "CableTunnel"
         private const val CONNECT_TIMEOUT_MS = 10_000L
     }
 
@@ -39,39 +39,34 @@ class CableTunnel {
 
     private val listener = object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
-            Log.i(TAG, "Tunnel WebSocket connected")
+            DebugLog.record(SessionEvent.TUNNEL_CONNECTED)
             // Extract routing ID from response header
             val routingIdHex = response.header("X-caBLE-Routing-ID")
             if (routingIdHex != null) {
                 routingId = routingIdHex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
-                Log.i(TAG, "Received routing ID: $routingIdHex (${routingId!!.size} bytes)")
             }
             connected.complete(true)
         }
 
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-            Log.d(TAG, "Received ${bytes.size} bytes from tunnel")
             incoming.trySend(bytes.toByteArray())
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
-            Log.d(TAG, "Received text message from tunnel (${text.length} chars)")
             incoming.trySend(text.toByteArray())
         }
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-            Log.i(TAG, "Tunnel closing: code=$code reason=$reason")
             webSocket.close(1000, null)
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-            Log.i(TAG, "Tunnel closed: code=$code reason=$reason")
             incoming.close()
             if (!closed.isCompleted) closed.complete(Unit)
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-            Log.e(TAG, "Tunnel failure: ${t.message}", t)
+            DebugLog.record(SessionEvent.TUNNEL_FAILED)
             if (!connected.isCompleted) connected.complete(false)
             incoming.close(t)
             if (!closed.isCompleted) closed.complete(Unit)
@@ -91,7 +86,6 @@ class CableTunnel {
     fun connect(domain: String, tunnelId: ByteArray): Boolean {
         val tunnelIdHex = tunnelId.joinToString("") { "%02X".format(it) }
         val url = "wss://$domain${CableConstants.TUNNEL_PATH_NEW}$tunnelIdHex"
-        Log.i(TAG, "Connecting to tunnel: $url")
 
         val request = Request.Builder()
             .url(url)

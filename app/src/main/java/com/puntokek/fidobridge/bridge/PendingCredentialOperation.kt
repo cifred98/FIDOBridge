@@ -11,9 +11,10 @@ data class PendingCredentialOperation(
     val requestJson: String,
     val clientDataHash: ByteArray,
     val origin: String,
-    val rpId: String,
     val deferred: CompletableDeferred<ByteArray>,
     val operationId: Long = System.nanoTime()
 ) {
+    override fun toString(): String = "PendingCredentialOperation(redacted)"
+
     enum class Type { CREATE, GET }
 }
