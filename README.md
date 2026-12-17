@@ -24,6 +24,8 @@ The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. A publi
 
 ## Connect a test device
 
+Start with **Connect → Password manager setup**. For a test run on a clean install or upgrade, follow the [developer verification checklist](docs/developer-verification.md).
+
 The phone running FIDOBridge needs **Android 14 or newer**. For live registration and sign-in, its credential provider must support passkeys and authorize the app to make requests for another origin. Installing the app does not grant that trust. Check the [Android guidance for privileged callers](https://developer.android.com/identity/sign-in/privileged-apps) and the provider’s documentation. If the provider rejects the caller, stop and check compatibility rather than dismissing a trust warning.
 
 ### Browser QR (hybrid)
@@ -44,11 +46,11 @@ The Android HCE service receives taps in the background. The scanner, camera and
 
 ## Explore the protocol
 
-**Developer Lab** opens the full reference catalog. Search by abbreviation or meaning, then select a field for its explanation, support status and reference. For example, `rk` refers to discoverable credentials. The status distinguishes bridge code from provider-dependent, client-side, partially implemented and preview-only behavior. It is not a compatibility test of the installed password manager.
+**Developer Lab** opens the full reference catalog, with common registration and sign-in fields first, then compatibility and diagnostics. Search by abbreviation or meaning, then select a field for its explanation, support status and reference. For example, `rk` refers to discoverable credentials. The status distinguishes bridge code from provider-dependent, client-side, partially implemented and preview-only behavior. It is not a compatibility test of the installed password manager.
 
-Create or copy a local sample profile, edit a field or add a custom one, and review **Changes**. Reset affects the selected profile, not the password manager. Profile data persists, so use dummy values only. Profiles model examples; they do not change live requests, provider approval, advertised capabilities or the inspector’s built-in fixtures.
+Choose **Duplicate current as draft** or **Start an empty draft** from the profile picker. Edit a field or add a custom one, review **Changes**, then name and save the draft as a new profile or discard it. Draft edits leave the original profile untouched. Saved profiles persist, so use dummy values only. Profiles model examples; they do not change live requests, provider approval, advertised capabilities or the inspector’s built-in fixtures.
 
-In **Inspector**, select a sample and tap fields to see what they mean alongside the example bytes. The examples include NFC command and response envelopes (APDUs), CTAP status and CBOR fields, WebAuthn authenticator data and hybrid setup metadata. An NFC exchange can succeed while the credential operation fails: compare the two status fields in the error example. The examples are synthetic, not captured sessions or a general-purpose decoder for arbitrary packets.
+In **Inspector → Examples**, select a sample, search decoded fields by name, value or explanation, then choose **Show bytes** from a field to highlight its range in the sample. The examples include NFC command and response envelopes (APDUs), CTAP status and CBOR fields, WebAuthn authenticator data and hybrid setup metadata. An NFC exchange can succeed while the credential operation fails: compare the two status fields in the error example. The examples are synthetic, not captured sessions or a general-purpose decoder for arbitrary packets.
 
 In debug builds, **Inspector → Session status** shows the last 100 events, newest first. Entries contain a timestamp and a predefined stage or outcome, not raw commands, QR codes, provider responses, credentials or exception text. The timeline is process-local; use **Clear** to empty it. A provider response or a closed tunnel does not mean the site accepted the sign-in.
 
@@ -62,12 +64,6 @@ In debug builds, **Inspector → Session status** shows the last 100 events, new
 | Hardware validation | Pending. Neither general phone/reader compatibility nor conformance is claimed. |
 
 **Upgrades:** older verification and capability overrides remain stored but are ignored for live requests and capability discovery. The bridge no longer rewrites presence, verification or backup flags. The older registration path still uses the bridge’s configured AAGUID and attestation format, including its existing local key and certificate for packed attestation. This is not a hardware provenance guarantee or a migration of that identity.
-
-### Suggested verification
-
-- Check that **Connect** permits QR setup on a phone without NFC, and that declining camera permission does not block NFC on an HCE-capable phone.
-- On both paths, try registration, sign-in, cancellation, an interrupted connection and a fresh retry using test credentials. Confirm success on the test site, not just in the app.
-- Compare a clean install with an upgrade. Inspect the active transport and verify that changing a Lab profile does not alter live requests. Confirm the status timeline clears and contains no payloads.
 
 References for future coverage: [CTAP 2.3 Proposed Standard](https://fidoalliance.org/specs/fido-v2.3-ps-20260226/fido-client-to-authenticator-protocol-v2.3-ps-20260226.html) and [WebAuthn Level 3](https://www.w3.org/TR/2026/REC-webauthn-3-20260825/).
 
