@@ -50,11 +50,20 @@ fun TraceScreen() {
         // Never feed the status timeline into the fixture decoder.
         if (BuildConfig.DEBUG && showStatus) {
             paneState.SaveableStateProvider("status") {
-                DebugLogPanel(modifier = Modifier.fillMaxSize())
+                Column(Modifier.fillMaxSize().semantics { paneTitle = "Live session events" }) {
+                    Text(
+                        "Live events only. No packet bytes or credential contents.",
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    DebugLogPanel(modifier = Modifier.weight(1f).fillMaxWidth())
+                }
             }
         } else {
             paneState.SaveableStateProvider("examples") {
-                ExampleBrowser()
+                Box(Modifier.fillMaxSize().semantics { paneTitle = "Offline synthetic examples" }) {
+                    ExampleBrowser()
+                }
             }
         }
     }
@@ -88,7 +97,7 @@ private fun ExampleBrowser() {
             Text("Protocol inspector", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
             Spacer(Modifier.height(6.dp))
             Text(
-                "Explore fixed, offline examples. These bytes are not from your phone or password manager.",
+                "These offline examples use synthetic bytes, not data from your phone or password manager.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -222,11 +231,21 @@ private fun SampleDetail(sample: TraceExample, onBack: () -> Unit) {
     val focusManager = LocalFocusManager.current
     val isSearching = query.isNotBlank()
     val results = remember(sample, query) { sample.findFields(query) }
+    fun resetSearch() {
+        focusManager.clearFocus()
+        query = ""
+        selectedField = null
+    }
     val selected = sample.fields.firstNotNullOfOrNull { field ->
         if (field.name == selectedField) field else field.children.find { it.name == selectedField }
     }
     if (selected != null) {
-        FieldBytesDialog(sample = sample, field = selected, onDismiss = { selectedField = null })
+        FieldBytesDialog(
+            sample = sample,
+            field = selected,
+            onDismiss = { selectedField = null },
+            onResetSearch = if (query.isNotEmpty()) ::resetSearch else null,
+        )
     }
     Column(Modifier.fillMaxSize()) {
         TextButton(onClick = onBack, modifier = Modifier.padding(horizontal = 8.dp)) {
@@ -277,14 +296,14 @@ private fun SampleDetail(sample: TraceExample, onBack: () -> Unit) {
                     value = query,
                     onValueChange = { query = it.take(128) },
                     label = { Text("Search decoded fields") },
-                    trailingIcon = if (query.isNotEmpty()) {
-                        { TextButton(onClick = { query = "" }) { Text("Clear") } }
-                    } else null,
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 )
+                if (query.isNotEmpty()) {
+                    TextButton(onClick = ::resetSearch) { Text("Show all fields") }
+                }
                 if (isSearching) {
                     val summary = when (results.matches) {
                         0 -> "No fields match. Try a field name, value, or word from an explanation."
@@ -299,7 +318,10 @@ private fun SampleDetail(sample: TraceExample, onBack: () -> Unit) {
                 }
             }
             items(results.fields, key = { it.name }) { field ->
-                FieldDetails(field, searching = isSearching, onShowBytes = { selectedField = it.name })
+                FieldDetails(field, searching = isSearching, onShowBytes = {
+                    focusManager.clearFocus()
+                    selectedField = it.name
+                })
             }
         }
     }
@@ -398,7 +420,12 @@ private fun LegendItem(title: String, description: String) {
 }
 
 @Composable
-private fun FieldBytesDialog(sample: TraceExample, field: TraceField, onDismiss: () -> Unit) {
+private fun FieldBytesDialog(
+    sample: TraceExample,
+    field: TraceField,
+    onDismiss: () -> Unit,
+    onResetSearch: (() -> Unit)?,
+) {
     val highlight = MaterialTheme.colorScheme.secondaryContainer
     val highlightInk = MaterialTheme.colorScheme.onSecondaryContainer
     val packet = remember(sample, field.bytes, highlight, highlightInk) {
@@ -441,10 +468,13 @@ private fun FieldBytesDialog(sample: TraceExample, field: TraceField, onDismiss:
                         fontFamily = FontFamily.Monospace,
                     )
                 }
-                Text("Highlighted in the full example", style = MaterialTheme.typography.labelLarge)
+                Text("Highlighted in the full synthetic example", style = MaterialTheme.typography.labelLarge)
                 Text(packet, fontFamily = FontFamily.Monospace)
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
+        dismissButton = if (onResetSearch != null) {
+            { TextButton(onClick = onResetSearch) { Text("Clear search and close") } }
+        } else null,
     )
 }
