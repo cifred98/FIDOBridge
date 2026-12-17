@@ -101,16 +101,13 @@ fun LabScreen() {
                             Text("Profile: ${profile.name}  ·  Switch or create")
                         }
                     }
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = changesOnly,
-                            onClick = { changesOnly = !changesOnly },
-                            label = { Text("Overrides only") }
-                        )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(onClick = { panel = "custom" }, enabled = profile.customKeys.size < MAX_CUSTOM_FIELDS) {
                             Text("Add custom field")
                         }
-                        TextButton(onClick = { panel = "reset" }, enabled = profile.changes.isNotEmpty()) { Text(if (working == null) "Reset profile" else "Reset draft") }
+                        TextButton(onClick = { panel = "reset" }, enabled = profile.changes.isNotEmpty()) {
+                            Text(if (working == null) "Reset profile" else "Reset draft")
+                        }
                     }
                     if (changesOnly) {
                         profile.warnings().forEach {
@@ -127,21 +124,21 @@ fun LabScreen() {
                         } else null,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(category.isEmpty(), onClick = { category = "" }, label = { Text("All categories") })
-                        LabGroup.entries.forEach { group ->
-                            if (group != LabGroup.CUSTOM || profile.customKeys.isNotEmpty()) {
-                                FilterChip(category == group.name, onClick = {
-                                    category = if (category == group.name) "" else group.name
-                                }, label = { Text(group.title) })
-                            }
-                        }
-                    }
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = filter.group != null,
+                            onClick = { panel = "category" },
+                            label = { Text("Category: ${filter.group?.title ?: "All"}") }
+                        )
                         FilterChip(
                             selected = filter.status != null,
                             onClick = { panel = "status" },
                             label = { Text("Status: ${filter.status?.label ?: "All"}") }
+                        )
+                        FilterChip(
+                            selected = changesOnly,
+                            onClick = { changesOnly = !changesOnly },
+                            label = { Text("Overrides only") }
                         )
                         if (filter.isActive) {
                             TextButton(onClick = { clearFilters() }) { Text("Clear all filters") }
@@ -201,6 +198,15 @@ fun LabScreen() {
 
     when (panel) {
         "" -> Unit
+        "category" -> LabCategoryPicker(
+            group = filter.group,
+            includeCustom = profile.customKeys.isNotEmpty(),
+            choose = {
+                category = it?.name.orEmpty()
+                panel = ""
+            },
+            close = { panel = "" }
+        )
         "status" -> LabStatusPicker(filter.status, results, choose = {
             statusKey = it?.name.orEmpty()
             panel = ""
@@ -288,6 +294,41 @@ fun LabScreen() {
 }
 
 @Composable
+private fun LabCategoryPicker(group: LabGroup?, includeCustom: Boolean, choose: (LabGroup?) -> Unit, close: () -> Unit) {
+    val groups = LabGroup.entries.filter { it != LabGroup.CUSTOM || includeCustom }
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("Catalog category") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
+                (listOf(null) + groups).forEach { candidate ->
+                    LabChoiceRow(candidate?.title ?: "All categories", selected = candidate == group) { choose(candidate) }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = close) { Text("Close") } }
+    )
+}
+
+@Composable
+private fun LabChoiceRow(label: String, detail: String? = null, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth()
+            .selectable(selected = selected, onClick = onClick, role = Role.RadioButton)
+            .heightIn(min = 48.dp)
+            .padding(vertical = 8.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        RadioButton(selected = selected, onClick = null)
+        Column(Modifier.weight(1f)) {
+            Text(label)
+            if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+@Composable
 private fun LabStatusPicker(
     status: LabStatus?,
     results: LabFilterResults,
@@ -302,21 +343,12 @@ private fun LabStatusPicker(
                 Text("Counts include your current search, category and overrides filter.")
                 (listOf(null) + LabStatus.entries).forEach { candidate ->
                     val count = if (candidate == null) results.allStatusesCount else results.countsByStatus[candidate] ?: 0
-                    Row(
-                        Modifier.fillMaxWidth().selectable(
-                            selected = candidate == status, onClick = { choose(candidate) }, role = Role.RadioButton
-                        ).padding(vertical = 10.dp, horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        RadioButton(selected = candidate == status, onClick = null)
-                        Column {
-                            Text("${candidate?.label ?: "All statuses"} ($count)")
-                            if (candidate != null) {
-                                Text(candidate.detail, style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                    }
+                    LabChoiceRow(
+                        label = "${candidate?.label ?: "All statuses"} ($count)",
+                        detail = candidate?.detail,
+                        selected = candidate == status,
+                        onClick = { choose(candidate) }
+                    )
                 }
             }
         },
