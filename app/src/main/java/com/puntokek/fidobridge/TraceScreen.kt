@@ -17,11 +17,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.puntokek.fidobridge.ui.debug.DebugLogPanel
@@ -52,6 +56,12 @@ fun TraceScreen() {
 private fun ExampleBrowser() {
     val indexState = rememberLazyListState()
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
+    val guide = traceGuides.find { it.id == selected }
+    if (guide != null) {
+        BackHandler { selected = null }
+        GuideDetail(guide, onBack = { selected = null })
+        return
+    }
     val sample = TraceExamples.all.find { it.layer == selected }
     if (sample != null) {
         BackHandler { selected = null }
@@ -74,19 +84,35 @@ private fun ExampleBrowser() {
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
-        items(TraceExamples.all, key = { it.layer }) { example ->
-            OutlinedCard(
-                onClick = { selected = example.layer },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    LayerLabel(example.layer)
-                    Text(example.title, style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "Inspect ${example.fields.size} fields",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+        for (group in TraceGroup.entries) {
+            item(key = group.name) {
+                Text(group.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                Text(group.summary, style = MaterialTheme.typography.bodyMedium)
+            }
+            items(TraceExamples.all.filter { it.group == group }, key = { it.layer }) { example ->
+                OutlinedCard(
+                    onClick = { selected = example.layer },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        LayerLabel(example.layer)
+                        Text(example.title, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Inspect ${example.fields.size} fields",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            traceGuides.find { it.group == group }?.let { guide ->
+                item(key = guide.id) {
+                    OutlinedCard(onClick = { selected = guide.id }, modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            LayerLabel("Worked example · Outcomes")
+                            Text(guide.title, style = MaterialTheme.typography.titleMedium)
+                        }
+                    }
                 }
             }
         }
@@ -99,6 +125,61 @@ private fun LayerLabel(name: String) {
         name, style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.primary,
     )
+}
+
+@Composable
+private fun GuideDetail(guide: TraceGuide, onBack: () -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        TextButton(onClick = onBack, modifier = Modifier.padding(horizontal = 8.dp)) {
+            Text("Back to examples")
+        }
+        LazyColumn(
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item {
+                LayerLabel("${guide.group.title} · Offline walkthrough")
+                Text(guide.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
+                Spacer(Modifier.height(6.dp))
+                Text(guide.summary, style = MaterialTheme.typography.bodyMedium)
+            }
+            items(guide.outcomes, key = { it.title }) { outcome ->
+                OutlinedCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            outcome.title, Modifier.semantics { heading() },
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        outcome.stages.forEachIndexed { index, stage ->
+                            if (index > 0) HorizontalDivider()
+                            LayerLabel("${index + 1} · ${stage.layer}")
+                            Text(stage.title, style = MaterialTheme.typography.titleSmall)
+                            Text(stage.explanation, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            }
+            item { CoverageNote(guide.group) }
+        }
+    }
+}
+
+@Composable
+private fun CoverageNote(group: TraceGroup) {
+    val ink = MaterialTheme.colorScheme.primary
+    val link = remember(group, ink) {
+        buildAnnotatedString {
+            withLink(LinkAnnotation.Url(
+                url = group.referenceUrl,
+                styles = TextLinkStyles(style = SpanStyle(color = ink, textDecoration = TextDecoration.Underline)),
+            )) { append(group.reference) }
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("What’s covered", style = MaterialTheme.typography.labelLarge)
+        Text(group.coverage, style = MaterialTheme.typography.bodyMedium)
+        Text(link, style = MaterialTheme.typography.bodyMedium)
+    }
 }
 
 @Composable
@@ -130,6 +211,8 @@ private fun SampleDetail(sample: TraceExample, onBack: () -> Unit) {
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(sample.summary, style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(10.dp))
+                CoverageNote(sample.group)
             }
             item {
                 Surface(

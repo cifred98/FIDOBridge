@@ -21,6 +21,7 @@ internal data class TraceField(
 )
 
 internal data class TraceExample(
+    val group: TraceGroup,
     val layer: String,
     val title: String,
     val summary: String,
@@ -76,7 +77,7 @@ internal object TraceExamples {
         val bytes = byteArrayOf(0x80.toByte(), 0x10, 0, 0, 1, 4, 0)
         val command = requireNotNull(Ctap2Command.fromByte(bytes[5]))
         return TraceExample(
-            "NFC · Request", "Ask about capabilities",
+            TraceGroup.NFC_CTAP, "NFC · Request", "Ask about capabilities",
             "A reader sends an APDU (application protocol data unit). It carries a CTAP command, not a sign-in request.",
             bytes.hex(),
             listOf(
@@ -105,7 +106,7 @@ internal object TraceExamples {
         val maxSize = (info.getValue(GetInfoResponse.MAX_MSG_SIZE) as CborLong).value
         fun option(name: String) = (options.getValue(name) as CborBoolean).value.toString()
         return TraceExample(
-            "NFC · Response", "Read the capability map",
+            TraceGroup.NFC_CTAP, "NFC · Response", "Read the capability map",
             "A CTAP status comes first, then a compact binary map (CBOR). Its keys describe a fictional authenticator, not this device.",
             bytes.hex(),
             listOf(
@@ -127,7 +128,7 @@ internal object TraceExamples {
     private fun noMatch(): TraceExample {
         val bytes = byteArrayOf(0x2E, 0x90.toByte(), 0)
         return TraceExample(
-            "NFC · Error response", "Why a tap can succeed but sign-in fails",
+            TraceGroup.NFC_CTAP, "NFC · Error response", "Why a tap can succeed but sign-in fails",
             "The NFC exchange completed, but CTAP returned an error. These two layers report separate results.",
             bytes.hex(),
             listOf(
@@ -155,7 +156,7 @@ internal object TraceExamples {
             return TraceField(name, if (set) "Set" else "Clear", meaning, 32..32)
         }
         return TraceExample(
-            "WebAuthn · Sign-in", "Understand authenticator data",
+            TraceGroup.WEBAUTHN, "WebAuthn · Sign-in", "Understand authenticator data",
             "This 37-byte authenticatorData sample illustrates what a website checks. It is not a complete or signed assertion.",
             bytes.hex(),
             listOf(
@@ -182,7 +183,7 @@ internal object TraceExamples {
         val intent = (hints.getValue(5) as CborByteString).value.decodeToString()
         val channels = (hints.getValue(6) as CborArray).value
         return TraceExample(
-            "QR hybrid · Setup", "Read the browser’s connection hints",
+            TraceGroup.HYBRID, "QR hybrid · Setup", "Read the browser’s connection hints",
             "A metadata-only CBOR example before proximity checks and the encrypted channel. No public key or shared secret is included. This is not a usable QR code.",
             bytes.hex(),
             listOf(

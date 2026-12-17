@@ -87,4 +87,20 @@ class TraceExamplesTest {
         assertTrue(sample.findFields("unrelated").fields.isEmpty())
         assertEquals(sample.fields, sample.findFields(" ").fields)
     }
+
+    @Test fun walkthroughsDistinguishTransportReadinessFromCredentialApproval() {
+        val hybrid = traceGuides.single { it.group == TraceGroup.HYBRID }
+        assertEquals(
+            listOf("QR setup", "Proximity", "Secure channel", "Credential provider"),
+            hybrid.outcomes.first().stages.map { it.layer },
+        )
+        assertEquals(listOf("QR setup", "Proximity"), hybrid.outcomes.last().stages.map { it.layer })
+    }
+
+    @Test fun cancelledWebAuthnExampleDoesNotEndInSiteVerification() {
+        val webAuthn = traceGuides.single { it.group == TraceGroup.WEBAUTHN }
+        assertEquals("Website", webAuthn.outcomes.first().stages.last().layer)
+        assertEquals("Browser", webAuthn.outcomes.last().stages.last().layer)
+        assertTrue(webAuthn.outcomes.last().stages.last().explanation.contains("timeout"))
+    }
 }

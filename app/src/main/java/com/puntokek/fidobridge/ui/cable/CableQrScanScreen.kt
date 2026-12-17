@@ -22,9 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -32,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.Observer
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
@@ -48,12 +47,14 @@ internal fun CableQrScanScreen(onBack: () -> Unit) {
     var device by rememberReadiness()
     var manual by rememberSaveable { mutableStateOf(!device.hasCamera) }
     var requested by rememberSaveable { mutableStateOf(currentSession != null) }
+    var requestedPermissions by rememberSaveable { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
         // Partial grants and previously granted permissions may not all appear in the result.
         device = context.readReadiness()
+        requestedPermissions = true
     }
 
     fun open(intent: Intent) {
@@ -90,7 +91,7 @@ internal fun CableQrScanScreen(onBack: () -> Unit) {
                     if (active) sessionMessage(status)
                     else "Session ended. Check your browser for the result or request a fresh code.",
                     style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    modifier = Modifier.politeAnnouncement(),
                 )
                 if (active) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -104,6 +105,7 @@ internal fun CableQrScanScreen(onBack: () -> Unit) {
                         device = context.readReadiness()
                         requested = false
                     }) { Text(if (manual) "Enter another code" else "Scan again") }
+                    ProviderHelpButton(afterSession = true)
                 }
                 return@Column
             }
@@ -111,26 +113,46 @@ internal fun CableQrScanScreen(onBack: () -> Unit) {
             val issue = problem
             if (issue != null) {
                 Text(issue, color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    modifier = Modifier.politeAnnouncement())
                 Button(onClick = {
                     device = context.readReadiness()
                     problem = null
                 }) { Text("Try again") }
             } else when (device.qr(manual)) {
-                QrReadiness.NO_BLUETOOTH -> Text("QR sign-in needs Bluetooth Low Energy on this phone.")
-                QrReadiness.NO_CAMERA -> Text("No supported camera found. Enter a test code instead.")
+                QrReadiness.NO_BLUETOOTH -> Text(
+                    "QR sign-in needs Bluetooth Low Energy on this phone.",
+                    modifier = Modifier.politeAnnouncement(),
+                )
+                QrReadiness.NO_CAMERA -> Text(
+                    "No supported camera found. Enter a test code instead.",
+                    modifier = Modifier.politeAnnouncement(),
+                )
                 QrReadiness.NEEDS_PERMISSION -> {
-                    Text("Nearby devices access lets the browser verify that your phone is close by." +
-                        if (manual) "" else " Camera access is used only for scanning.")
+                    val missingCamera = !manual && !device.canUseCamera
+                    val missingNearby = !device.canAdvertise || !device.canConnect
+                    val missingLabels = buildList {
+                        if (missingCamera) add("camera")
+                        if (missingNearby) add("Nearby devices")
+                    }.joinToString(" and ")
+                    Text(
+                        if (requestedPermissions) "Access still needed: $missingLabels."
+                        else "Allow $missingLabels access to continue.",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.politeAnnouncement(),
+                    )
+                    if (missingCamera) Text("Camera access is used only for scanning. You can enter a test code without it.")
+                    if (missingNearby) Text("Nearby devices access is needed for Bluetooth, with or without the camera.")
                     Button(onClick = {
                         val missing = buildList {
-                            if (!manual && !device.canUseCamera) add(Manifest.permission.CAMERA)
+                            if (missingCamera) add(Manifest.permission.CAMERA)
                             if (!device.canAdvertise) add(Manifest.permission.BLUETOOTH_ADVERTISE)
                             if (!device.canConnect) add(Manifest.permission.BLUETOOTH_CONNECT)
                         }
                         permissionLauncher.launch(missing.toTypedArray())
                     }) { Text("Allow required permissions") }
-                    Text("If a permission is blocked, enable it in the app’s settings.")
+                    if (requestedPermissions) {
+                        Text("If Android doesn’t ask again, enable access in the app’s settings.")
+                    }
                     OutlinedButton(onClick = {
                         open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                             Uri.fromParts("package", context.packageName, null)))
@@ -139,7 +161,8 @@ internal fun CableQrScanScreen(onBack: () -> Unit) {
                 QrReadiness.BLUETOOTH_OFF, QrReadiness.NO_ADVERTISING -> {
                     Text(
                         if (!device.bluetoothEnabled) "Turn on Bluetooth to reach the nearby browser."
-                        else "Bluetooth advertising isn’t available. Check settings or try a phone that supports it."
+                        else "Bluetooth advertising isn’t available. Check settings or try a phone that supports it.",
+                        modifier = Modifier.politeAnnouncement(),
                     )
                     Button(onClick = { open(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }) {
                         Text("Open Bluetooth settings")
@@ -180,7 +203,8 @@ private fun sessionMessage(status: String) = when (status) {
 private fun ManualEntry(submit: (String) -> Unit) {
     // Do not save QR payloads across screens or configuration changes.
     var input by remember { mutableStateOf("") }
-    Text("Use only a fresh FIDO code from your own test browser.")
+    Text("Ready for manual entry. Use only a fresh FIDO code from your own test browser.",
+        modifier = Modifier.politeAnnouncement())
     OutlinedTextField(
         value = input,
         onValueChange = { input = it },
@@ -210,6 +234,11 @@ private fun QrScannerView(onQrCodeScanned: (String) -> Unit, onError: () -> Unit
     val view = remember(context) {
         PreviewView(context).apply { implementationMode = PreviewView.ImplementationMode.COMPATIBLE }
     }
+    var streaming by remember(view) { mutableStateOf(false) }
+    Text(
+        if (streaming) "Camera ready. Waiting for a passkey QR code." else "Starting camera…",
+        modifier = Modifier.politeAnnouncement(),
+    )
     AndroidView(
         factory = { view },
         modifier = Modifier.fillMaxWidth().aspectRatio(1.25f).clip(MaterialTheme.shapes.large),
@@ -218,6 +247,8 @@ private fun QrScannerView(onQrCodeScanned: (String) -> Unit, onError: () -> Unit
     DisposableEffect(owner, view) {
         // Only main-thread callbacks touch these flags. ML Kit processes images asynchronously.
         val main = ContextCompat.getMainExecutor(context)
+        val streamObserver = Observer<PreviewView.StreamState> { streaming = it == PreviewView.StreamState.STREAMING }
+        view.previewStreamState.observe(owner, streamObserver)
         var disposed = false
         var finished = false
         var provider: ProcessCameraProvider? = null
@@ -287,6 +318,7 @@ private fun QrScannerView(onQrCodeScanned: (String) -> Unit, onError: () -> Unit
 
         onDispose {
             disposed = true
+            view.previewStreamState.removeObserver(streamObserver)
             analysis.clearAnalyzer()
             provider?.unbind(preview, analysis)
             scanner.close()

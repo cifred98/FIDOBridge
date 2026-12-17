@@ -14,10 +14,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -62,6 +65,7 @@ internal fun ConnectScreen(onScan: () -> Unit) {
                             QrReadiness.BLUETOOTH_OFF -> "Turn on Bluetooth to connect to a nearby browser."
                             QrReadiness.READY -> "Choose another device in your browser and scan its passkey code. Keep both devices online and close together."
                         },
+                        modifier = Modifier.politeAnnouncement(),
                     )
                     if (session != null || device.hasBle) {
                         Button(onClick = onScan, modifier = Modifier.fillMaxWidth()) {
@@ -79,30 +83,86 @@ internal fun ConnectScreen(onScan: () -> Unit) {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Tap with NFC", style = MaterialTheme.typography.titleLarge,
                         modifier = Modifier.semantics { heading() })
-                    when (device.nfc) {
-                        NfcReadiness.UNAVAILABLE -> Text(
-                            "NFC card emulation is unavailable on this phone. It isn’t needed for QR sign-in."
-                        )
-                        NfcReadiness.DISABLED -> {
-                            Text("Turn on NFC before holding your phone against the reader.")
-                            OutlinedButton(onClick = {
-                                settingsFailed = !context.openSettings(Intent(Settings.ACTION_NFC_SETTINGS))
-                            }) { Text("Open NFC settings") }
-                            if (settingsFailed) Text("Open Settings and search for NFC.")
-                        }
-                        NfcReadiness.READY -> Text(
-                            "NFC is on. Choose security key on your other device and hold your unlocked phone against the reader until the request finishes."
-                        )
+                    Text(
+                        when (device.nfc) {
+                            NfcReadiness.UNAVAILABLE ->
+                                "NFC card emulation is unavailable on this phone. It isn’t needed for QR sign-in."
+                            NfcReadiness.DISABLED ->
+                                "Turn on NFC before holding your phone against the reader."
+                            NfcReadiness.READY ->
+                                "NFC is on. Choose security key on your other device and hold your unlocked phone against the reader until the request finishes."
+                        },
+                        modifier = Modifier.politeAnnouncement(),
+                    )
+                    if (device.nfc == NfcReadiness.DISABLED) {
+                        OutlinedButton(onClick = {
+                            settingsFailed = !context.openSettings(Intent(Settings.ACTION_NFC_SETTINGS))
+                        }) { Text("Open NFC settings") }
+                        if (settingsFailed) Text("Open Settings and search for NFC.", modifier = Modifier.politeAnnouncement())
                     }
                 }
             }
-            Text(
-                "Use a passkey provider that supports FIDOBridge. Only approve requests you started.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            OutlinedCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Password manager", style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.semantics { heading() })
+                    Text("FIDOBridge uses Android’s credential provider. Only approve requests you started.")
+                    ProviderHelpButton()
+                }
+            }
         }
     }
+}
+
+internal fun Modifier.politeAnnouncement(): Modifier = semantics { liveRegion = LiveRegionMode.Polite }
+
+@Composable
+internal fun ProviderHelpButton(afterSession: Boolean = false) {
+    val context = LocalContext.current
+    var showHelp by rememberSaveable { mutableStateOf(false) }
+    var settingsUnavailable by remember { mutableStateOf(false) }
+    TextButton(onClick = {
+        settingsUnavailable = false
+        showHelp = true
+    }) {
+        Text(if (afterSession) "Trouble adding a passkey?" else "Password manager setup")
+    }
+    if (!showHelp) return
+
+    AlertDialog(
+        onDismissRequest = { showHelp = false },
+        title = { Text(if (afterSession) "If Add passkey was denied" else "Set up your password manager") },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    "In Android Settings, choose a provider that supports passkeys. " +
+                        "Check its documentation for whether it accepts passkey requests through FIDOBridge.",
+                )
+                Text(
+                    "For testing, unlock a dedicated test vault and start Add passkey again from your test site. " +
+                        "Scan a fresh code or tap again and review the site and request before approving.",
+                )
+                Text(
+                    "If you cancelled the prompt, retry only if you meant to add the passkey. " +
+                        "If the provider says the app or request is untrusted, stop and check provider support. " +
+                        "Don’t dismiss a trust warning to make a test pass.",
+                )
+                if (settingsUnavailable) {
+                    Text("Search Android Settings for passwords or passkeys.", modifier = Modifier.politeAnnouncement())
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                settingsUnavailable = !context.openSettings(Intent(Settings.ACTION_CREDENTIAL_PROVIDER)) &&
+                    !context.openSettings(Intent(Settings.ACTION_SETTINGS))
+            }) { Text("Open settings") }
+        },
+        dismissButton = { TextButton(onClick = { showHelp = false }) { Text("Close") } },
+    )
 }
 
 /** Recheck grants and radios when returning from Android settings or a permission dialog. */
