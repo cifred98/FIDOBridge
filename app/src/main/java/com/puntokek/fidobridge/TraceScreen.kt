@@ -83,6 +83,7 @@ private fun ExampleBrowser() {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
             )
+            DecoderLegendButton()
         }
         for (group in TraceGroup.entries) {
             item(key = group.name) {
@@ -229,6 +230,7 @@ private fun SampleDetail(sample: TraceExample, onBack: () -> Unit) {
                             sample.rawHex, fontFamily = FontFamily.Monospace,
                             style = MaterialTheme.typography.bodyMedium,
                         )
+                        DecoderLegendButton()
                     }
                 }
             }
@@ -326,6 +328,38 @@ private fun FieldExplanation(field: TraceField, onShowBytes: (TraceField) -> Uni
 }
 
 @Composable
+private fun DecoderLegendButton() {
+    var open by rememberSaveable { mutableStateOf(false) }
+    TextButton(onClick = { open = true }) { Text("How to read the bytes") }
+    if (!open) return
+
+    AlertDialog(
+        onDismissRequest = { open = false },
+        title = { Text("Decoder legend") },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                LegendItem("Hex", "Two digits represent one byte. For example, 1D is 29 in decimal.")
+                LegendItem("Offsets", "The first byte is offset 0. A range includes both the first and last offset.")
+                LegendItem("Nested fields", "An item in a map or a flag in a byte can share its parent’s range. Bits within a byte are numbered from the right, starting at bit 0.")
+                LegendItem("Missing fields", "An example might omit parts of the protocol or show only selected fields. An omitted or unsupported field is not the same as a decoded value of false.")
+            }
+        },
+        confirmButton = { TextButton(onClick = { open = false }) { Text("Done") } },
+    )
+}
+
+@Composable
+private fun LegendItem(title: String, description: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(title, style = MaterialTheme.typography.titleSmall)
+        Text(description, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
 private fun FieldBytesDialog(sample: TraceExample, field: TraceField, onDismiss: () -> Unit) {
     val highlight = MaterialTheme.colorScheme.secondaryContainer
     val highlightInk = MaterialTheme.colorScheme.onSecondaryContainer
@@ -354,6 +388,21 @@ private fun FieldBytesDialog(sample: TraceExample, field: TraceField, onDismiss:
             ) {
                 Text("${field.bytes.byteLabel()} · counted from zero", style = MaterialTheme.typography.labelLarge)
                 Text(selectedHex, fontFamily = FontFamily.Monospace)
+                field.bit?.let { bit ->
+                    val binary = selectedHex.byteBinary()
+                    val index = binary.lastIndex - bit
+                    Text("Bit $bit from the right · ${field.value}", style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        buildAnnotatedString {
+                            append(binary.substring(0, index))
+                            withStyle(SpanStyle(color = highlightInk, background = highlight, fontWeight = FontWeight.Bold)) {
+                                append(binary[index])
+                            }
+                            append(binary.substring(index + 1))
+                        },
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
                 Text("Highlighted in the full example", style = MaterialTheme.typography.labelLarge)
                 Text(packet, fontFamily = FontFamily.Monospace)
             }

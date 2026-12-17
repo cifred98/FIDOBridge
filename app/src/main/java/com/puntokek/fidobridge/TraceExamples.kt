@@ -18,7 +18,12 @@ internal data class TraceField(
     val meaning: String,
     val bytes: IntRange,
     val children: List<TraceField> = emptyList(),
-)
+    val bit: Int? = null,
+) {
+    init {
+        require(bit == null || (bit in 0..7 && bytes.first == bytes.last))
+    }
+}
 
 internal data class TraceExample(
     val group: TraceGroup,
@@ -62,15 +67,38 @@ internal fun TraceExample.findFields(query: String): TraceSearchResults {
 internal fun IntRange.byteLabel(): String =
     if (first == last) "Offset $first" else "Offsets $first–$last"
 
+internal fun String.byteBinary(): String = toInt(16).toString(2).padStart(8, '0')
+
 /**
  * The only inputs here are small, built-in illustrations, not copies of session data.
  * Use the same CBOR and WebAuthn readers as the app, without invoking a transport.
  */
 internal object TraceExamples {
-    val all by lazy { listOf(nfcRequest(), nfcResponse(), noMatch(), webAuthn(), hybrid()) }
+    val all by lazy { listOf(nfcSelection(), nfcRequest(), nfcResponse(), noMatch(), webAuthn(), hybrid()) }
 
     private fun ByteArray.hex() = toHex().uppercase().chunked(2).joinToString(" ")
     private fun Byte.hex() = "0x" + byteArrayOf(this).hex()
+
+    // CTAP §11.3.3: selection response for an illustrative CTAP2-only applet.
+    // This offline response is not a trace of FIDOBridge's own transport.
+    private fun nfcSelection(): TraceExample {
+        val version = "FIDO_2_0".encodeToByteArray()
+        val bytes = version + byteArrayOf(0x90.toByte(), 0)
+        return TraceExample(
+            TraceGroup.NFC_CTAP, "NFC · Applet selection", "Recognize a FIDO applet",
+            "The reader selected the fictional FIDO applet. The version marker and NFC status tell the reader it can continue; neither says a credential was used.",
+            bytes.hex(),
+            listOf(
+                TraceField(
+                    "Version information",
+                    version.decodeToString(),
+                    "Text identifying a CTAP2-only applet in this example. The reader can now request detailed capabilities with GetInfo. This is not a CBOR response.",
+                    version.indices,
+                ),
+                nfcStatus(bytes, "The reader selected the applet successfully. No CTAP command has run yet."),
+            ),
+        )
+    }
 
     // CTAP §11.3.7.1: NFCCTAP_MSG carrying the one-byte GetInfo command.
     private fun nfcRequest(): TraceExample {
@@ -142,9 +170,12 @@ internal object TraceExamples {
         "CTAP status", "${code.hex()} · ${Ctap2StatusCode.entries.first { it.code == code }.name}", meaning, 0..0,
     )
 
-    private fun nfcStatus(bytes: ByteArray) = TraceField(
+    private fun nfcStatus(
+        bytes: ByteArray,
+        meaning: String = "The APDU exchange completed. Check the separate CTAP status for the operation's outcome.",
+    ) = TraceField(
         "SW1 and SW2 · NFC status", bytes.takeLast(2).toByteArray().hex(),
-        "The APDU exchange completed. Check the separate CTAP status for the operation's outcome.", (bytes.size - 2)..bytes.lastIndex,
+        meaning, (bytes.size - 2)..bytes.lastIndex,
     )
 
     // WebAuthn §6.1. Only the authenticatorData field, never an assertion or signature.
@@ -152,8 +183,9 @@ internal object TraceExamples {
         val bytes = "example.test".sha256() + byteArrayOf(0x1D, 0, 0, 0, 2)
         val data = requireNotNull(AuthDataParser.parse(bytes))
         fun flag(name: String, mask: Byte, meaning: String): TraceField {
-            val set = data.flags.toInt() and mask.toInt() != 0
-            return TraceField(name, if (set) "Set" else "Clear", meaning, 32..32)
+            val maskInt = mask.toInt() and 0xFF
+            val set = data.flags.toInt() and maskInt != 0
+            return TraceField(name, if (set) "Set" else "Clear", meaning, 32..32, bit = maskInt.countTrailingZeroBits())
         }
         return TraceExample(
             TraceGroup.WEBAUTHN, "WebAuthn · Sign-in", "Understand authenticator data",

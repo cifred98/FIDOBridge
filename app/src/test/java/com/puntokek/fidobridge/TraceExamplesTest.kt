@@ -8,7 +8,7 @@ class TraceExamplesTest {
     private fun TraceExample.value(key: String) = fields.single { it.name.startsWith(key) }.value
 
     @Test fun examplesHaveBoundedHexAndExplanations() {
-        assertEquals(5, samples.map { it.title }.distinct().size)
+        assertEquals(6, samples.map { it.title }.distinct().size)
         for (sample in samples) {
             assertTrue(sample.rawHex.matches(Regex("[A-F0-9]{2}( [A-F0-9]{2}){0,127}")))
             assertTrue(sample.fields.isNotEmpty())
@@ -19,7 +19,7 @@ class TraceExamplesTest {
     }
 
     @Test fun capabilityMapIsDecodedFromTheSample() {
-        assertEquals("0x04 · GET_INFO", samples.first().value("CTAP command"))
+        assertEquals("0x04 · GET_INFO", samples.single { it.layer == "NFC · Request" }.value("CTAP command"))
         val response = samples.single { it.layer == "NFC · Response" }
         assertEquals("FIDO_2_0", response.value("01"))
         assertEquals("1200 bytes", response.value("05"))
@@ -102,5 +102,24 @@ class TraceExamplesTest {
         assertEquals("Website", webAuthn.outcomes.first().stages.last().layer)
         assertEquals("Browser", webAuthn.outcomes.last().stages.last().layer)
         assertTrue(webAuthn.outcomes.last().stages.last().explanation.contains("timeout"))
+    }
+
+    @Test fun anAppletSelectedSuccessfullyHasNoCtapStatusOrCredentialResult() {
+        val applet = samples.single { it.layer == "NFC · Applet selection" }
+        assertEquals("FIDO_2_0", applet.value("Version information"))
+        assertEquals("90 00", applet.value("SW1"))
+        assertEquals("46 49 44 4F 5F 32 5F 30", applet.byteTokens.slice(applet.fields.first().bytes).joinToString(" "))
+        assertFalse(applet.fields.any { it.name == "CTAP status" })
+    }
+
+    @Test fun sharedFlagByteUsesRightToLeftBitOffsets() {
+        val sample = samples.single { it.group == TraceGroup.WEBAUTHN }
+        val fields = sample.fields.single { it.name == "Flags" }.children
+        assertEquals(listOf(0, 2, 3, 4, 6, 7), fields.map { it.bit })
+        for (flag in fields) {
+            val binary = sample.byteTokens[flag.bytes.first].byteBinary()
+            assertEquals("00011101", binary)
+            assertEquals(flag.value == "Set", binary[7 - requireNotNull(flag.bit)] == '1')
+        }
     }
 }
