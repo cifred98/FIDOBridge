@@ -7,15 +7,18 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -33,10 +36,11 @@ import com.puntokek.fidobridge.ui.debug.DebugLogPanel
 @Composable
 fun TraceScreen() {
     var showStatus by rememberSaveable { mutableStateOf(false) }
+    val paneState = rememberSaveableStateHolder()
     Column(Modifier.fillMaxSize()) {
         if (BuildConfig.DEBUG) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            FlowRow(
+                Modifier.fillMaxWidth().selectableGroup().padding(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 FilterChip(!showStatus, { showStatus = false }, label = { Text("Examples") })
@@ -45,9 +49,13 @@ fun TraceScreen() {
         }
         // Never feed the status timeline into the fixture decoder.
         if (BuildConfig.DEBUG && showStatus) {
-            DebugLogPanel(modifier = Modifier.fillMaxSize())
+            paneState.SaveableStateProvider("status") {
+                DebugLogPanel(modifier = Modifier.fillMaxSize())
+            }
         } else {
-            ExampleBrowser()
+            paneState.SaveableStateProvider("examples") {
+                ExampleBrowser()
+            }
         }
     }
 }
@@ -55,6 +63,7 @@ fun TraceScreen() {
 @Composable
 private fun ExampleBrowser() {
     val indexState = rememberLazyListState()
+    var groupFilter by rememberSaveable { mutableStateOf<TraceGroup?>(null) }
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     val guide = traceGuides.find { it.id == selected }
     if (guide != null) {
@@ -71,7 +80,7 @@ private fun ExampleBrowser() {
 
     LazyColumn(
         state = indexState,
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().testTag("traceExamplesList"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -84,8 +93,18 @@ private fun ExampleBrowser() {
                 style = MaterialTheme.typography.bodyMedium,
             )
             DecoderLegendButton()
+            Text(
+                "Filter by protocol", Modifier.semantics { heading() },
+                style = MaterialTheme.typography.titleSmall,
+            )
+            GroupChooser(selected = groupFilter) { newGroup ->
+                if (groupFilter != newGroup) {
+                    groupFilter = newGroup
+                    indexState.requestScrollToItem(0)
+                }
+            }
         }
-        for (group in TraceGroup.entries) {
+        for (group in TraceGroup.entries.filter { groupFilter == null || it == groupFilter }) {
             item(key = group.name) {
                 Text(group.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
                 Text(group.summary, style = MaterialTheme.typography.bodyMedium)
@@ -117,6 +136,19 @@ private fun ExampleBrowser() {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun GroupChooser(selected: TraceGroup?, onSelect: (TraceGroup?) -> Unit) {
+    FlowRow(
+        Modifier.fillMaxWidth().selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        FilterChip(selected == null, { onSelect(null) }, label = { Text("All protocols") })
+        FilterChip(selected == TraceGroup.NFC_CTAP, { onSelect(TraceGroup.NFC_CTAP) }, label = { Text("NFC / CTAP") })
+        FilterChip(selected == TraceGroup.HYBRID, { onSelect(TraceGroup.HYBRID) }, label = { Text("Hybrid") })
+        FilterChip(selected == TraceGroup.WEBAUTHN, { onSelect(TraceGroup.WEBAUTHN) }, label = { Text("WebAuthn only") })
     }
 }
 
@@ -201,6 +233,7 @@ private fun SampleDetail(sample: TraceExample, onBack: () -> Unit) {
             Text("Back to examples")
         }
         LazyColumn(
+            modifier = Modifier.testTag("traceFieldList"),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -322,8 +355,13 @@ private fun FieldDetails(
 @Composable
 private fun FieldExplanation(field: TraceField, onShowBytes: (TraceField) -> Unit) {
     Text(field.meaning, style = MaterialTheme.typography.bodyMedium)
-    TextButton(onClick = { onShowBytes(field) }) {
-        Text("Show bytes · ${field.bytes.byteLabel()}")
+    TextButton(
+        onClick = { onShowBytes(field) },
+        modifier = Modifier.semantics {
+            contentDescription = "Show bytes for ${field.name}. ${field.bytes.byteLabel()}."
+        },
+    ) {
+        Text("Show bytes · ${field.bytes.byteLabel()}", Modifier.clearAndSetSemantics {})
     }
 }
 
