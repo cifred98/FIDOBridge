@@ -222,3 +222,35 @@ internal fun labSections(fields: List<LabField>, selectedGroup: LabGroup? = null
             .forEach { (group, entries) -> section("More · " + group.title, entries) }
     }
 }
+
+internal data class LabFilter(
+    val query: String = "",
+    val group: LabGroup? = null,
+    val overridesOnly: Boolean = false,
+    val status: LabStatus? = null
+) {
+    val isActive get() = query.isNotBlank() || group != null || overridesOnly || status != null
+
+    fun results(fields: List<LabField>, overriddenIds: Set<String>): LabFilterResults {
+        // Count statuses after the other filters, so changing only the status can
+        // never disagree with the count shown in the picker.
+        val eligible = fields.filter {
+            (group == null || it.group == group) &&
+                (!overridesOnly || it.id in overriddenIds) && it.matches(query)
+        }
+        val shown = if (status == null) eligible else eligible.filter { it.status == status }
+        return LabFilterResults(
+            sections = labSections(shown, group),
+            countsByStatus = eligible.groupingBy { it.status }.eachCount(),
+            allStatusesCount = eligible.size
+        )
+    }
+}
+
+internal data class LabFilterResults(
+    val sections: List<LabSection>,
+    val countsByStatus: Map<LabStatus, Int>,
+    val allStatusesCount: Int
+) {
+    val shownCount get() = sections.sumOf { it.fields.size }
+}

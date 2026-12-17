@@ -9,6 +9,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -54,16 +56,19 @@ fun LabScreen() {
     var query by rememberSaveable { mutableStateOf("") }
     var category by rememberSaveable { mutableStateOf("") }
     var changesOnly by rememberSaveable { mutableStateOf(false) }
+    var statusKey by rememberSaveable { mutableStateOf("") }
     var panel by rememberSaveable { mutableStateOf("") }
     var draft by rememberSaveable(stateSaver = LabDraftSaver) { mutableStateOf<LabDraft?>(null) }
     val working = draft
     val profile = working?.working ?: book.active
     val fields = remember(profile) { profile.fields() }
-    val sections = remember(fields, query, category, changesOnly, profile) {
-        val group = LabGroup.entries.firstOrNull { it.name == category }
-        labSections(fields.filter { (!changesOnly || it.id in profile.changes) && it.matches(query) }, group)
-    }
-    val visibleCount = sections.sumOf { it.fields.size }
+    val filter = LabFilter(
+        query = query,
+        group = LabGroup.entries.firstOrNull { it.name == category },
+        overridesOnly = changesOnly,
+        status = LabStatus.entries.firstOrNull { it.name == statusKey }
+    )
+    val results = remember(fields, filter, profile.changes) { filter.results(fields, profile.changes.keys) }
     val list = rememberLazyListState()
     fun save(next: LabBook) {
         prefs.writeLabBook(next)
@@ -74,6 +79,7 @@ fun LabScreen() {
         changesOnly = false
         category = ""
         query = ""
+        statusKey = ""
     }
 
     LabLayout(working, save = { panel = "save-draft" }, discard = { panel = "discard-draft" }) {
@@ -98,12 +104,8 @@ fun LabScreen() {
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
                             selected = changesOnly,
-                            onClick = {
-                                changesOnly = !changesOnly
-                                category = ""
-                                query = ""
-                            },
-                            label = { Text("Changes (${profile.changes.size})") }
+                            onClick = { changesOnly = !changesOnly },
+                            label = { Text("Overrides only") }
                         )
                         TextButton(onClick = { panel = "custom" }, enabled = profile.customKeys.size < MAX_CUSTOM_FIELDS) {
                             Text("Add custom field")
@@ -126,7 +128,7 @@ fun LabScreen() {
                         modifier = Modifier.fillMaxWidth()
                     )
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(category.isEmpty() && !changesOnly, onClick = { clearFilters() }, label = { Text("All") })
+                        FilterChip(category.isEmpty(), onClick = { category = "" }, label = { Text("All categories") })
                         LabGroup.entries.forEach { group ->
                             if (group != LabGroup.CUSTOM || profile.customKeys.isNotEmpty()) {
                                 FilterChip(category == group.name, onClick = {
@@ -135,20 +137,31 @@ fun LabScreen() {
                             }
                         }
                     }
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = filter.status != null,
+                            onClick = { panel = "status" },
+                            label = { Text("Status: ${filter.status?.label ?: "All"}") }
+                        )
+                        if (filter.isActive) {
+                            TextButton(onClick = { clearFilters() }) { Text("Clear all filters") }
+                        }
+                    }
+                    val resultCount = if (filter.isActive) "${results.shownCount} of ${fields.size}" else "${fields.size}"
                     Text(
-                        "$visibleCount fields · Common use cases first. Tap a row for details.",
+                        "$resultCount fields · Common use cases first. Tap a row for details.",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
-            if (sections.isEmpty()) {
+            if (results.sections.isEmpty()) {
                 item(key = "empty") {
                     Text(if (changesOnly && profile.changes.isEmpty()) "No sample overrides." else "No matching fields.")
                     TextButton(onClick = { clearFilters() }) { Text("Show full catalog") }
                 }
             }
-            sections.forEach { section ->
+            results.sections.forEach { section ->
                 item(key = "section:${section.title}") {
                     Text(section.title, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium)
                 }
@@ -188,6 +201,10 @@ fun LabScreen() {
 
     when (panel) {
         "" -> Unit
+        "status" -> LabStatusPicker(filter.status, results, choose = {
+            statusKey = it?.name.orEmpty()
+            panel = ""
+        }, close = { panel = "" })
         "profiles" -> ProfilePicker(
             book, onSelect = { clearFilters(); save(it) },
             onDraft = { duplicate ->
@@ -267,6 +284,43 @@ fun LabScreen() {
             }
         }
     }
+}
+
+@Composable
+private fun LabStatusPicker(
+    status: LabStatus?,
+    results: LabFilterResults,
+    choose: (LabStatus?) -> Unit,
+    close: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("Capability status") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
+                Text("Counts include your current search, category and overrides filter.")
+                (listOf(null) + LabStatus.entries).forEach { candidate ->
+                    val count = if (candidate == null) results.allStatusesCount else results.countsByStatus[candidate] ?: 0
+                    Row(
+                        Modifier.fillMaxWidth().selectable(
+                            selected = candidate == status, onClick = { choose(candidate) }, role = Role.RadioButton
+                        ).padding(vertical = 10.dp, horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        RadioButton(selected = candidate == status, onClick = null)
+                        Column {
+                            Text("${candidate?.label ?: "All statuses"} ($count)")
+                            if (candidate != null) {
+                                Text(candidate.detail, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = close) { Text("Close") } }
+    )
 }
 
 @Composable

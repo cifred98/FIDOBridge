@@ -31,6 +31,43 @@ class LabProfilesTest {
     }
 
     @Test
+    fun statusStartsAtAllAndPreservesTheFullPriorityOrderedCatalog() {
+        val filter = LabFilter()
+        val results = filter.results(labCatalog, emptySet())
+        assertFalse(filter.isActive)
+        assertEquals(labCatalog.size, results.allStatusesCount)
+        assertEquals(labCatalog.size, results.shownCount)
+        assertEquals(labCatalog.size, results.countsByStatus.values.sum())
+        assertEquals("OPTIONS:rk", results.sections.first().fields.first().id)
+    }
+
+    @Test
+    fun statusIntersectsWithSearchCategoryAndOverridesAndReportsAccurateCounts() {
+        val overrides = setOf("OPTIONS:rk", "OPTIONS:credMgmt", "EXTENSIONS:credProps")
+        val filter = LabFilter(query = "cred", group = LabGroup.OPTIONS, overridesOnly = true, status = LabStatus.PROVIDER)
+        val results = filter.results(labCatalog, overrides)
+
+        assertTrue(filter.isActive)
+        assertEquals(2, results.allStatusesCount)
+        assertEquals(1, results.shownCount)
+        assertEquals(1, results.countsByStatus[LabStatus.PROVIDER])
+        assertEquals(1, results.countsByStatus[LabStatus.PREVIEW])
+        assertEquals("OPTIONS:rk", results.sections.single().fields.single().id)
+
+        val preview = filter.copy(status = LabStatus.PREVIEW).results(labCatalog, overrides)
+        assertEquals(results.countsByStatus, preview.countsByStatus)
+        assertEquals("OPTIONS:credMgmt", preview.sections.single().fields.single().id)
+
+        val noMatches = filter.copy(status = LabStatus.CLIENT).results(labCatalog, overrides)
+        assertTrue(noMatches.sections.isEmpty())
+        assertEquals(0, noMatches.shownCount)
+        assertEquals(2, noMatches.allStatusesCount)
+
+        val clearingStatus = filter.copy(status = null).results(labCatalog, overrides)
+        assertEquals(listOf("OPTIONS:rk", "OPTIONS:credMgmt"), clearingStatus.sections.single().fields.map { it.id })
+    }
+
+    @Test
     fun catalogUsesUniqueNamespacedKeysAndTrustedReferences() {
         assertEquals(labCatalog.size, labCatalog.map { it.id }.distinct().size)
         assertTrue(labCatalog.all { field ->
