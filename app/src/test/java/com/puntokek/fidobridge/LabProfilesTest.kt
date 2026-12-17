@@ -6,6 +6,31 @@ import org.junit.Test
 
 class LabProfilesTest {
     @Test
+    fun fullCatalogStartsWithEverydayCapabilitiesAndPreservesRareFields() {
+        val fields = LabProfile().withValue("CUSTOM:example", "sample").fields()
+        val sections = labSections(fields)
+        assertEquals("Common registration and sign-in", sections.first().title)
+        assertEquals(listOf("OPTIONS:rk", "OPTIONS:uv", "OPTIONS:up"), sections.first().fields.take(3).map { it.id })
+        assertTrue(sections.first().fields.any { it.id == "TRANSPORTS:hybrid" })
+        assertEquals("Your custom fields", sections[2].title)
+        val ordered = sections.flatMap { it.fields }
+        assertEquals(fields.size, ordered.size)
+        assertEquals(fields.toSet(), ordered.toSet())
+        assertTrue(ordered.indexOfFirst { it.id == "EXTENSIONS:prf" } < ordered.indexOfFirst { it.id == "OPTIONS:ep" })
+    }
+
+    @Test
+    fun categoryRetainsPriorityAndSearchCanFindRareFields() {
+        val enhanced = labSections(labCatalog, LabGroup.EXTENSIONS).single()
+        assertEquals("Extensions", enhanced.title)
+        assertEquals("credProps", enhanced.fields.first().key)
+        assertEquals(labCatalog.filter { it.group == LabGroup.EXTENSIONS }.toSet(), enhanced.fields.toSet())
+        val search = labCatalog.filter { it.matches("thirdPartyPayment") }
+        val found = labSections(search).single().fields.single()
+        assertEquals("EXTENSIONS:thirdPartyPayment", found.id)
+    }
+
+    @Test
     fun catalogUsesUniqueNamespacedKeysAndTrustedReferences() {
         assertEquals(labCatalog.size, labCatalog.map { it.id }.distinct().size)
         assertTrue(labCatalog.all { field ->

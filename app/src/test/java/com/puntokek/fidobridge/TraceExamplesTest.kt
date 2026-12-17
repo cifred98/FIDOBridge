@@ -42,8 +42,49 @@ class TraceExamplesTest {
 
     @Test fun qrExampleContainsOnlyNonSecretHints() {
         val qr = samples.single { it.layer.startsWith("QR hybrid") }
-        assertEquals(listOf("02", "04", "05", "06"), qr.fields.map { it.name.take(2) })
+        assertEquals("CBOR map header", qr.fields.first().name)
+        assertEquals(listOf("02", "04", "05", "06"), qr.fields.drop(1).map { it.name.take(2) })
         assertEquals("ga", qr.value("05"))
         assertEquals("A4 02 02 04 F4 05 42 67 61 06 81 00", qr.rawHex)
+    }
+
+    @Test fun everyByteOfEachExampleHasExactlyOneTopLevelMapping() {
+        for (sample in samples) {
+            assertEquals(
+                sample.byteTokens.indices.toList(),
+                sample.fields.flatMap { it.bytes.toList() },
+            )
+        }
+    }
+
+    @Test fun nestedValuesPointToTheirEncodedBytes() {
+        val nfcResponse = samples.single { it.layer == "NFC · Response" }
+        val optional = nfcResponse.fields.single { it.name.startsWith("04") }.children
+        assertEquals(listOf("62 72 6B F5", "62 75 70 F5", "62 75 76 F4"), optional.map {
+            nfcResponse.byteTokens.slice(it.bytes).joinToString(" ")
+        })
+        val webAuthn = samples.single { it.layer.startsWith("WebAuthn") }
+        val flags = webAuthn.fields.single { it.name == "Flags" }.children
+        assertTrue(flags.all { flag -> webAuthn.byteTokens.slice(flag.bytes) == listOf("1D") })
+        assertEquals("Offset 32", flags.first().bytes.byteLabel())
+    }
+
+    @Test fun searchRetainsOnlyRelevantChildrenWhenTheParentDoesNotMatch() {
+        val sample = samples.single { it.layer == "NFC · Response" }
+        val result = sample.findFields("  BUILT-in  configured ")
+        assertEquals(1, result.matches)
+        val options = result.fields.single()
+        assertTrue(options.name.startsWith("04"))
+        assertTrue(options.children.single().name.startsWith("uv"))
+        assertEquals("Offsets 41–44", options.children.single().bytes.byteLabel())
+    }
+
+    @Test fun searchUsesNamesValuesAndExplanationsAndCanBeCleared() {
+        val sample = samples.single { it.layer == "NFC · Response" }
+        assertEquals(1, sample.findFields("fido_2_0").matches)
+        assertEquals(1, sample.findFields("model identifier").matches)
+        assertEquals(1, sample.findFields("maxmsgsize").matches)
+        assertTrue(sample.findFields("unrelated").fields.isEmpty())
+        assertEquals(sample.fields, sample.findFields(" ").fields)
     }
 }

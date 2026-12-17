@@ -53,12 +53,11 @@ fun LabScreen() {
     var panel by rememberSaveable { mutableStateOf("") }
     val profile = book.active
     val fields = remember(profile) { profile.fields() }
-    val visible = remember(fields, query, category, changesOnly, profile) {
-        fields.filter {
-            (category.isEmpty() || it.group.name == category) &&
-                (!changesOnly || it.id in profile.changes) && it.matches(query)
-        }
+    val sections = remember(fields, query, category, changesOnly, profile) {
+        val group = LabGroup.entries.firstOrNull { it.name == category }
+        labSections(fields.filter { (!changesOnly || it.id in profile.changes) && it.matches(query) }, group)
     }
+    val visibleCount = sections.sumOf { it.fields.size }
     val list = rememberLazyListState()
     fun save(next: LabBook) {
         prefs.writeLabBook(next)
@@ -129,23 +128,23 @@ fun LabScreen() {
                         }
                     }
                     Text(
-                        "${visible.size} fields · Tap a row for help and sample values",
+                        "$visibleCount fields · Common use cases first. Tap a row for details.",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
-            if (visible.isEmpty()) {
+            if (sections.isEmpty()) {
                 item(key = "empty") {
                     Text(if (changesOnly && profile.changes.isEmpty()) "This profile has no changes." else "No matching fields.")
                     TextButton(onClick = { clearFilters() }) { Text("Show full catalog") }
                 }
             }
-            visible.groupBy { it.group }.forEach { (group, entries) ->
-                item(key = "group:${group.name}") {
-                    Text(group.title, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium)
+            sections.forEach { section ->
+                item(key = "section:${section.title}") {
+                    Text(section.title, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium)
                 }
-                items(entries, key = { it.id }) { field ->
+                items(section.fields, key = { it.id }) { field ->
                     val override = profile.changes[field.id]
                     OutlinedCard(Modifier.fillMaxWidth()) {
                         Column(

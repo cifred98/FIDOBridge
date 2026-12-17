@@ -16,6 +16,7 @@ internal data class TraceField(
     val name: String,
     val value: String,
     val meaning: String,
+    val bytes: IntRange,
     val children: List<TraceField> = emptyList(),
 )
 
@@ -25,7 +26,40 @@ internal data class TraceExample(
     val summary: String,
     val rawHex: String,
     val fields: List<TraceField>,
-)
+) {
+    val byteTokens: List<String> = rawHex.split(' ')
+
+    init {
+        fun validate(field: TraceField, containing: IntRange) {
+            require(!field.bytes.isEmpty() && field.bytes.first in containing && field.bytes.last in containing)
+            field.children.forEach { validate(it, field.bytes) }
+        }
+        fields.forEach { validate(it, byteTokens.indices) }
+    }
+}
+
+internal data class TraceSearchResults(val fields: List<TraceField>, val matches: Int)
+
+internal fun TraceExample.findFields(query: String): TraceSearchResults {
+    val terms = query.trim().split(Regex("""\s+""")).filter { it.isNotEmpty() }
+    var matches = 0
+
+    fun visit(field: TraceField): TraceField? {
+        val content = "${field.name} ${field.value} ${field.meaning}"
+        val directMatch = terms.all { content.contains(it, ignoreCase = true) }
+        val matchingChildren = field.children.mapNotNull(::visit)
+        return when {
+            directMatch -> field.also { matches++ }
+            matchingChildren.isNotEmpty() -> field.copy(children = matchingChildren)
+            else -> null
+        }
+    }
+
+    return TraceSearchResults(fields.mapNotNull(::visit), matches)
+}
+
+internal fun IntRange.byteLabel(): String =
+    if (first == last) "Offset $first" else "Offsets $first–$last"
 
 /**
  * The only inputs here are small, built-in illustrations, not copies of session data.
@@ -46,13 +80,13 @@ internal object TraceExamples {
             "A reader sends an APDU (application protocol data unit). It carries a CTAP command, not a sign-in request.",
             bytes.hex(),
             listOf(
-                TraceField("CLA · Class", bytes[0].hex(), "Marks a proprietary command class used by FIDO over NFC."),
-                TraceField("INS · Instruction", bytes[1].hex(), "NFCCTAP_MSG carries a Client to Authenticator Protocol message."),
-                TraceField("P1 · Parameter 1", bytes[2].hex(), "The reader has not requested support for polling a pending response."),
-                TraceField("P2 · Parameter 2", bytes[3].hex(), "Reserved for future use. Set to zero here."),
-                TraceField("Lc · Data length", "${bytes[4]} byte", "Number of command data bytes after Lc, excluding Le."),
-                TraceField("CTAP command", "${bytes[5].hex()} · ${command.name}", "Asks which versions and features the authenticator supports."),
-                TraceField("Le · Response limit", bytes[6].hex(), "In this short APDU, zero allows up to 256 response data bytes."),
+                TraceField("CLA · Class", bytes[0].hex(), "Marks a proprietary command class used by FIDO over NFC.", 0..0),
+                TraceField("INS · Instruction", bytes[1].hex(), "NFCCTAP_MSG carries a Client to Authenticator Protocol message.", 1..1),
+                TraceField("P1 · Parameter 1", bytes[2].hex(), "The reader has not requested support for polling a pending response.", 2..2),
+                TraceField("P2 · Parameter 2", bytes[3].hex(), "Reserved for future use. Set to zero here.", 3..3),
+                TraceField("Lc · Data length", "${bytes[4]} byte", "Number of command data bytes after Lc, excluding Le.", 4..4),
+                TraceField("CTAP command", "${bytes[5].hex()} · ${command.name}", "Asks which versions and features the authenticator supports.", 5..5),
+                TraceField("Le · Response limit", bytes[6].hex(), "In this short APDU, zero allows up to 256 response data bytes.", 6..6),
             ),
         )
     }
@@ -76,14 +110,15 @@ internal object TraceExamples {
             bytes.hex(),
             listOf(
                 ctapStatus(bytes.first(), "The capabilities were returned successfully."),
-                TraceField("01 · Versions", versions.joinToString { (it as CborTextString).value }, "Protocol versions supported by the example authenticator."),
-                TraceField("03 · AAGUID", model.hex(), "A model identifier, not a user or account ID. This example uses a placeholder of 16 zero bytes."),
-                TraceField("04 · Options", "${options.size} flags", "Capabilities are not evidence that a specific sign-in took place.", listOf(
-                    TraceField("rk · Discoverable credentials", option("rk"), "The authenticator can find credentials for a site without receiving a list of IDs."),
-                    TraceField("up · User presence", option("up"), "The authenticator supports checking that a person is present."),
-                    TraceField("uv · User verification", option("uv"), "False here means built-in verification is supported but not configured."),
+                TraceField("CBOR map header", "4 entries", "The next item is a map containing four numbered capability fields.", 1..1),
+                TraceField("01 · Versions", versions.joinToString { (it as CborTextString).value }, "Protocol versions supported by the example authenticator.", 2..12),
+                TraceField("03 · AAGUID", model.hex(), "A model identifier, not a user or account ID. This example uses a placeholder of 16 zero bytes.", 13..30),
+                TraceField("04 · Options", "${options.size} flags", "Capabilities are not evidence that a specific sign-in took place.", 31..44, listOf(
+                    TraceField("rk · Discoverable credentials", option("rk"), "The authenticator can find credentials for a site without receiving a list of IDs.", 33..36),
+                    TraceField("up · User presence", option("up"), "The authenticator supports checking that a person is present.", 37..40),
+                    TraceField("uv · User verification", option("uv"), "False here means built-in verification is supported but not configured.", 41..44),
                 )),
-                TraceField("05 · maxMsgSize", "$maxSize bytes", "Largest CTAP message the example authenticator accepts. This is not a single APDU's size."),
+                TraceField("05 · maxMsgSize", "$maxSize bytes", "Largest CTAP message the example authenticator accepts. This is not a single APDU's size.", 45..48),
                 nfcStatus(bytes),
             ),
         )
@@ -103,12 +138,12 @@ internal object TraceExamples {
     }
 
     private fun ctapStatus(code: Byte, meaning: String) = TraceField(
-        "CTAP status", "${code.hex()} · ${Ctap2StatusCode.entries.first { it.code == code }.name}", meaning,
+        "CTAP status", "${code.hex()} · ${Ctap2StatusCode.entries.first { it.code == code }.name}", meaning, 0..0,
     )
 
     private fun nfcStatus(bytes: ByteArray) = TraceField(
         "SW1 and SW2 · NFC status", bytes.takeLast(2).toByteArray().hex(),
-        "The APDU exchange completed. Check the separate CTAP status for the operation's outcome.",
+        "The APDU exchange completed. Check the separate CTAP status for the operation's outcome.", (bytes.size - 2)..bytes.lastIndex,
     )
 
     // WebAuthn §6.1. Only the authenticatorData field, never an assertion or signature.
@@ -117,15 +152,15 @@ internal object TraceExamples {
         val data = requireNotNull(AuthDataParser.parse(bytes))
         fun flag(name: String, mask: Byte, meaning: String): TraceField {
             val set = data.flags.toInt() and mask.toInt() != 0
-            return TraceField(name, if (set) "Set" else "Clear", meaning)
+            return TraceField(name, if (set) "Set" else "Clear", meaning, 32..32)
         }
         return TraceExample(
             "WebAuthn · Sign-in", "Understand authenticator data",
             "This 37-byte authenticatorData sample illustrates what a website checks. It is not a complete or signed assertion.",
             bytes.hex(),
             listOf(
-                TraceField("rpIdHash · Site binding", data.rpIdHash.hex(), "SHA-256 digest of the example relying party ID, example.test."),
-                TraceField("Flags", data.flags.hex(), "Each bit describes a different property of the example response.", listOf(
+                TraceField("rpIdHash · Site binding", data.rpIdHash.hex(), "SHA-256 digest of the example relying party ID, example.test.", 0..31),
+                TraceField("Flags", data.flags.hex(), "Each bit describes a different property of the example response.", 32..32, listOf(
                     flag("UP · User presence", AuthDataFlags.UP, "A person interacted with the authenticator."),
                     flag("UV · User verification", AuthDataFlags.UV, "The authenticator verified the user, for example with biometrics."),
                     flag("BE · Backup eligibility", AuthDataFlags.BE, "This credential can be backed up."),
@@ -133,7 +168,7 @@ internal object TraceExamples {
                     flag("AT · Attested credential data", AuthDataFlags.AT, "Set when registration data follows the counter."),
                     flag("ED · Extension data", AuthDataFlags.ED, "Set when extension outputs follow the fixed fields and any attested data."),
                 )),
-                TraceField("signCount · Signature counter", data.signCount.toString(), "A four-byte counter. Some authenticators keep it at zero; it is not a reliable count of logins."),
+                TraceField("signCount · Signature counter", data.signCount.toString(), "A four-byte counter. Some authenticators keep it at zero; it is not a reliable count of logins.", 33..36),
             ),
         )
     }
@@ -151,10 +186,11 @@ internal object TraceExamples {
             "A metadata-only CBOR example before proximity checks and the encrypted channel. No public key or shared secret is included. This is not a usable QR code.",
             bytes.hex(),
             listOf(
-                TraceField("02 · Known domains", domains.toString(), "Number of assigned tunnel service domains the browser knows about."),
-                TraceField("04 · State-assisted transactions", assisted.toString(), "Whether the browser supports a later connection using saved pairing state."),
-                TraceField("05 · Flow hint", intent, "Here ga means getAssertion (sign-in). The hint guides the UI but does not authorize an operation."),
-                TraceField("06 · Data channels", channels.joinToString { (it as CborLong).value.toString() }, "0 means WebSocket. Bluetooth can still be used to establish proximity before messages travel through the tunnel."),
+                TraceField("CBOR map header", "4 entries", "The next item is a map containing four numbered metadata fields.", 0..0),
+                TraceField("02 · Known domains", domains.toString(), "Number of assigned tunnel service domains the browser knows about.", 1..2),
+                TraceField("04 · State-assisted transactions", assisted.toString(), "Whether the browser supports a later connection using saved pairing state.", 3..4),
+                TraceField("05 · Flow hint", intent, "Here ga means getAssertion (sign-in). The hint guides the UI but does not authorize an operation.", 5..8),
+                TraceField("06 · Data channels", channels.joinToString { (it as CborLong).value.toString() }, "0 means WebSocket. Bluetooth can still be used to establish proximity before messages travel through the tunnel.", 9..11),
             ),
         )
     }

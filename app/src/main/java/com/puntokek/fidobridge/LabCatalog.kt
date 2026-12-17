@@ -182,3 +182,43 @@ internal fun customLabField(key: String) = LabField(
     LabGroup.CUSTOM, key, "Custom field", "A local label and sample value for comparing test cases. Never transmitted.",
     preview, GET_INFO, CTAP, toggle = false
 )
+
+
+internal data class LabSection(val title: String, val fields: List<LabField>)
+
+// Keep routine debugging at the top even as the catalog grows. Explicit IDs avoid
+// elevating a rarely used feature just because it has the same implementation status.
+private val sessionFieldOrder = listOf(
+    "OPTIONS:rk", "OPTIONS:uv", "OPTIONS:up",
+    "TRANSPORTS:hybrid", "TRANSPORTS:nfc", "VERSIONS:FIDO_2_0",
+    "ALGORITHMS:ES256", "INFO:aaguid", "FLAGS:UP", "FLAGS:UV", "FLAGS:BE", "FLAGS:BS"
+)
+private val interopFieldOrder = listOf(
+    "OPTIONS:plat", "EXTENSIONS:credProps", "EXTENSIONS:credProtect", "EXTENSIONS:prf",
+    "EXTENSIONS:hmac-secret", "EXTENSIONS:largeBlob", "FLAGS:AT", "FLAGS:ED",
+    "ATTESTATION:none", "ATTESTATION:packed", "INFO:maxMsgSize",
+    "INFO:maxCredentialCountInList", "INFO:maxCredentialIdLength", "INFO:firmwareVersion"
+)
+
+internal fun labSections(fields: List<LabField>, selectedGroup: LabGroup? = null): List<LabSection> {
+    val filtered = if (selectedGroup == null) fields else fields.filter { it.group == selectedGroup }
+    val byId = filtered.associateBy { it.id }
+    val common = sessionFieldOrder.mapNotNull(byId::get)
+    val interop = interopFieldOrder.mapNotNull(byId::get)
+    val promoted = (common + interop).mapTo(mutableSetOf()) { it.id }
+    val remaining = filtered.filterNot { it.id in promoted }
+    if (selectedGroup != null) {
+        return listOf(LabSection(selectedGroup.title, common + interop + remaining)).filter { it.fields.isNotEmpty() }
+    }
+
+    return buildList {
+        fun section(title: String, entries: List<LabField>) {
+            if (entries.isNotEmpty()) add(LabSection(title, entries))
+        }
+        section("Common registration and sign-in", common)
+        section("Compatibility and diagnostics", interop)
+        section("Your custom fields", remaining.filter { it.group == LabGroup.CUSTOM })
+        remaining.filterNot { it.group == LabGroup.CUSTOM }.groupBy { it.group }
+            .forEach { (group, entries) -> section("More · " + group.title, entries) }
+    }
+}

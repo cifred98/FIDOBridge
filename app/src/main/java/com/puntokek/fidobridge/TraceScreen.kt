@@ -6,13 +6,23 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.puntokek.fidobridge.ui.debug.DebugLogPanel
 
@@ -93,6 +103,17 @@ private fun LayerLabel(name: String) {
 
 @Composable
 private fun SampleDetail(sample: TraceExample, onBack: () -> Unit) {
+    var query by rememberSaveable(sample.layer) { mutableStateOf("") }
+    var selectedField by rememberSaveable(sample.layer) { mutableStateOf<String?>(null) }
+    val focusManager = LocalFocusManager.current
+    val isSearching = query.isNotBlank()
+    val results = remember(sample, query) { sample.findFields(query) }
+    val selected = sample.fields.firstNotNullOfOrNull { field ->
+        if (field.name == selectedField) field else field.children.find { it.name == selectedField }
+    }
+    if (selected != null) {
+        FieldBytesDialog(sample = sample, field = selected, onDismiss = { selectedField = null })
+    }
     Column(Modifier.fillMaxSize()) {
         TextButton(onClick = onBack, modifier = Modifier.padding(horizontal = 8.dp)) {
             Text("Back to examples")
@@ -133,16 +154,46 @@ private fun SampleDetail(sample: TraceExample, onBack: () -> Unit) {
                     "Decoded fields", Modifier.semantics { heading() },
                     style = MaterialTheme.typography.titleMedium,
                 )
-                Text("Tap a field for its meaning.", style = MaterialTheme.typography.bodyMedium)
+                Text("Tap a field to read its explanation and view its bytes.", style = MaterialTheme.typography.bodyMedium)
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it.take(128) },
+                    label = { Text("Search decoded fields") },
+                    trailingIcon = if (query.isNotEmpty()) {
+                        { TextButton(onClick = { query = "" }) { Text("Clear") } }
+                    } else null,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                )
+                if (isSearching) {
+                    val summary = when (results.matches) {
+                        0 -> "No fields match. Try a field name, value, or word from an explanation."
+                        1 -> "1 matching field"
+                        else -> "${results.matches} matching fields"
+                    }
+                    Text(
+                        summary,
+                        Modifier.padding(top = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
             }
-            items(sample.fields, key = { it.name }) { field -> FieldDetails(field) }
+            items(results.fields, key = { it.name }) { field ->
+                FieldDetails(field, searching = isSearching, onShowBytes = { selectedField = it.name })
+            }
         }
     }
 }
 
 @Composable
-private fun FieldDetails(field: TraceField) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
+private fun FieldDetails(
+    field: TraceField,
+    searching: Boolean,
+    onShowBytes: (TraceField) -> Unit,
+) {
+    var expanded by rememberSaveable(searching) { mutableStateOf(searching) }
     OutlinedCard(modifier = Modifier.fillMaxWidth()) {
         Row(
             Modifier.fillMaxWidth()
@@ -172,13 +223,58 @@ private fun FieldDetails(field: TraceField) {
                 Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(field.meaning, style = MaterialTheme.typography.bodyMedium)
+                FieldExplanation(field, onShowBytes)
                 field.children.forEach { child ->
                     HorizontalDivider()
                     Text("${child.name}: ${child.value}", style = MaterialTheme.typography.titleSmall)
-                    Text(child.meaning, style = MaterialTheme.typography.bodyMedium)
+                    FieldExplanation(child, onShowBytes)
                 }
             }
         }
     }
+}
+
+@Composable
+private fun FieldExplanation(field: TraceField, onShowBytes: (TraceField) -> Unit) {
+    Text(field.meaning, style = MaterialTheme.typography.bodyMedium)
+    TextButton(onClick = { onShowBytes(field) }) {
+        Text("Show bytes · ${field.bytes.byteLabel()}")
+    }
+}
+
+@Composable
+private fun FieldBytesDialog(sample: TraceExample, field: TraceField, onDismiss: () -> Unit) {
+    val highlight = MaterialTheme.colorScheme.secondaryContainer
+    val highlightInk = MaterialTheme.colorScheme.onSecondaryContainer
+    val packet = remember(sample, field.bytes, highlight, highlightInk) {
+        buildAnnotatedString {
+            sample.byteTokens.forEachIndexed { index, token ->
+                if (index > 0) append(' ')
+                if (index in field.bytes) {
+                    withStyle(SpanStyle(color = highlightInk, background = highlight, fontWeight = FontWeight.Bold)) {
+                        append(token)
+                    }
+                } else {
+                    append(token)
+                }
+            }
+        }
+    }
+    val selectedHex = remember(sample, field.bytes) { sample.byteTokens.slice(field.bytes).joinToString(" ") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(field.name) },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("${field.bytes.byteLabel()} · counted from zero", style = MaterialTheme.typography.labelLarge)
+                Text(selectedHex, fontFamily = FontFamily.Monospace)
+                Text("Highlighted in the full example", style = MaterialTheme.typography.labelLarge)
+                Text(packet, fontFamily = FontFamily.Monospace)
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
+    )
 }
