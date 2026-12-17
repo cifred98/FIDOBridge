@@ -15,7 +15,7 @@ Use this checklist on a clean install and, where available, an upgrade from the 
 | **QR without NFC or HCE** | The app installs, **Connect** shows that NFC tap is unavailable, and **Browser QR** remains usable with compatible Bluetooth, camera, network and permissions. Register and sign in from the test browser. |
 | **NFC available** | With NFC enabled on an HCE-capable phone, **Connect** indicates readiness even with camera and Nearby devices access denied. On a compatible reader, register and sign in. Disable NFC, return to **Connect**, and check that its status updates. |
 | **Permission and radio changes** | Deny camera and Nearby devices separately. Manual entry should still be offered without camera access, but both QR paths still need Nearby devices access. Return from Android Settings and confirm the readiness labels refresh. |
-| **Cancellation and recovery** | Cancel from the provider prompt and, separately, use **Cancel session** in Browser QR. Neither should complete sign-in. Start a fresh request and check that retry works. Compare a disconnected session with a completed one: the test browser or reader is the source of truth for the result. |
+| **Cancellation and recovery** | Cancel from the provider prompt and, separately, use **Cancel session** in Browser QR. Cancelling in Browser QR closes the connection; if the password manager is still open, cancel that prompt too. Closing the connection does not undo an approval. Start a fresh request and check that retry works. Compare a disconnected session with a completed one: the test browser or reader is the source of truth for the result. |
 
 ## Developer Lab and Inspector
 
